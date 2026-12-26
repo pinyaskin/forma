@@ -1,6 +1,11 @@
 use super::*;
 impl Node {
     fn key(&self) -> String {
+        match &self.kind {
+            Transport(t, _) => return format!("contract {t}"),
+            Implement(t, _) => return format!("implement {t}"),
+            _ => (),
+        }
         let k = match self.kind {
             Service { .. } => "service",
             Enum(..) => "enum",
@@ -31,8 +36,19 @@ impl Node {
     }
     fn normalize(&mut self) {
         match &mut self.kind {
+            Match(_, arms) => {
+                for (_, body) in arms {
+                    for step in body {
+                        step.normalize()
+                    }
+                }
+            }
             Service { modules, .. } => modules.sort_by(|a, b| a.text.cmp(&b.text)),
-            When(_, steps) | Contract(_, _, _, steps) | Branch(_, steps) | Loop(_, steps) => {
+            Implement(_, steps)
+            | When(_, steps)
+            | Contract(_, _, _, steps)
+            | Branch(_, steps)
+            | Loop(_, steps) => {
                 for s in steps {
                     s.normalize()
                 }
@@ -106,6 +122,7 @@ pub fn diff(old: &Document, new: &Document) -> Result<Vec<String>, &'static str>
         return Err("Ошибки анализа");
     }
     let mut out = deployment::compare(old, new);
+    transport::changes(old, new, &mut out);
     let mut changed = Set::new();
     fn indexed(d: &Document) -> Vec<(String, &Node)> {
         let mut count = Map::new();
@@ -135,7 +152,13 @@ pub fn diff(old: &Document, new: &Document) -> Result<Vec<String>, &'static str>
             (None, _) => out.push(format!("Добавлено {key}")),
             (_, None) => out.push(format!("Удалено {key}")),
             (Some(l), Some(r)) if l.shape() != r.shape() => {
-                out.push(format!("Изменено {key}{}", delta(l, r)));
+                if matches!(l.kind, Implement(..)) {
+                    out.push(format!(
+                        "Изменено тело {key}. Эквивалентность поведения не проверена"
+                    ));
+                } else if !matches!(l.kind, Transport(..)) {
+                    out.push(format!("Изменено {key}{}", delta(l, r)));
+                }
                 if let (Contract(_, _, _, s), Contract(_, _, _, t)) = (&l.kind, &r.kind) {
                     local(s, t, &mut out)
                 }

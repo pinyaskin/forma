@@ -1,0 +1,9 @@
+Пакеты    bank.architecture@1.0.0, bank.capabilities@1.0.0, bank.security@1.0.0
+Транспорт bank.capabilities.Antifraud.check    HTTP POST /checks → 200, order из body → Kafka bank.architecture.payments_bus · fraud.requested → fraud.completed, correlate order.id → transfer-id (bank.capabilities.TransferId), delivery at_least_once, request key order.id, response key header transfer-id
+  Проверить миграцию клиентов со старого транспорта
+  Ревью correlate    не задано → order.id → transfer-id (bank.capabilities.TransferId)
+  Ревью delivery    не задано → at_least_once
+  Ревью request key    не задано → order.id
+  Ревью response key header    не задано → transfer-id
+  Потребитель    bank.capabilities.Transfers.create · examples/contracts/../logical/journeys.form.md:7:19
+Добавлено resource bank.architecture.payments_bus

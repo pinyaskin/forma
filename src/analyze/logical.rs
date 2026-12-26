@@ -22,7 +22,7 @@ impl<'a> Schema<'a> {
 }
 
 impl<'a> Analyzer<'a, '_> {
-    fn target(&mut self, owner: &Token, t: &Target) -> Option<&'a Operation> {
+    pub(super) fn target(&mut self, owner: &Token, t: &Target) -> Option<&'a Operation> {
         let Some(module) = self.schema.modules.get(t.module.s()) else {
             self.d.unknown(&t.module, "модуль");
             return None;
@@ -66,121 +66,141 @@ impl<'a> Analyzer<'a, '_> {
         for step in steps {
             match step {
                 S::Match(r, arms) => {
-                    let ty = self.reference(scenario, r);
-                    if ty.base == "?" {
-                        continue;
-                    }
-                    let Some(Node {
-                        kind: Enum(variants),
-                        name,
-                    }) = self
-                        .schema
-                        .decl
-                        .get(self.schema.base(&ty))
-                        .copied()
-                        .filter(|_| ty.depth == 0)
-                    else {
-                        self.d.report(
-                            "E201",
-                            r.path.last().unwrap_or(&r.root),
-                            format!("Для match нужен enum, получен {ty}"),
-                            None,
-                        );
-                        continue;
-                    };
-                    let mut seen = Map::new();
-                    for (v, body) in arms {
-                        if let Some(target) = variants.iter().find(|k| k.text == v.text) {
-                            self.d.unique(v, seen.insert(v.s(), v));
-                            self.d.index.bind(v, target, scenario);
-                        } else {
-                            self.d.report(
-                                "E101",
-                                v,
-                                format!("Нет варианта {name}.{v}"),
-                                Some(name),
-                            );
-                        }
-                        let outer = self.scope.clone();
-                        self.steps(scenario, caller, body);
-                        self.scope = outer;
-                    }
-                    for v in variants {
-                        if !seen.contains_key(v.s()) {
-                            self.d.report(
-                                "E202",
-                                r.path.last().unwrap_or(&r.root),
-                                format!("В match пропущен вариант {name}.{v}"),
-                                Some(v),
-                            );
-                        }
-                    }
+                    self.match_arms(scenario, r, arms, |a, body| a.steps(scenario, caller, body))
                 }
                 S::Let(t, e) => {
                     let ty = self.expr(t, e);
                     self.d.types.insert(t.clone(), ty);
                     self.declare(t, true, false);
                 }
-                S::Draft(t) | S::Invoke(_, t, _) => {
-                    let Some(op) = self.target(scenario, t) else {
-                        continue;
-                    };
-                    self.d.index.connect(&op.name, caller);
-                    self.d.index.calls.push(CallSite {
-                        caller: caller.clone(),
-                        callee: op.name.clone(),
-                        scenario: scenario.clone(),
-                        at: t.module.clone(),
-                        operation: t.operation.clone(),
-                    });
-                    if let S::Invoke(binding, _, args) = step {
-                        let ty = if let Some(sig) = &op.signature {
-                            if args.len() != sig.input.len() {
-                                self.d.report(
-                                    "E202",
-                                    &t.operation,
-                                    format!(
-                                        "{t}: ожидалось аргументов {}, получено {}",
-                                        sig.input.len(),
-                                        args.len()
-                                    ),
-                                    Some(&op.name),
-                                );
-                            }
-                            for (i, arg) in args.iter().enumerate() {
-                                let expected =
-                                    sig.input.get(i).map(|f| self.d.types[&f.name].clone());
-                                let site = match arg {
-                                    Expr::Value(r, ..) => r.path.last().unwrap_or(&r.root),
-                                    Expr::Literal(v) => v,
-                                    _ => binding,
-                                };
-                                self.value(site, arg, expected.as_ref());
-                                self.d.index.connect(site, binding);
-                            }
-                            Type::new(&format!("@{t}"), 0)
-                        } else {
-                            self.d.report(
-                                "E201",
-                                &t.operation,
-                                format!("Для вызова {t} нужна сигнатура. Используйте call {t}"),
-                                Some(&op.name),
-                            );
-                            Type::error()
-                        };
-                        self.d.index.connect(&op.name, binding);
-                        self.d.types.insert(binding.clone(), ty);
-                        self.declare(binding, true, false);
-                    } else {
-                        self.d.report(
-                            "W402",
-                            &t.module,
-                            format!("Черновой вызов {t} без проверки аргументов"),
-                            Some(&op.name),
-                        );
-                    }
-                }
+                S::Draft(t) => self.invoke(scenario, caller, t, None),
+                S::Invoke(name, t, args) => self.invoke(scenario, caller, t, Some((name, args))),
             }
+        }
+    }
+
+    pub(super) fn match_arms<T>(
+        &mut self,
+        scenario: &Token,
+        r: &Ref,
+        arms: &'a [(Token, Vec<T>)],
+        mut visit: impl FnMut(&mut Self, &'a [T]),
+    ) {
+        let ty = self.reference(scenario, r);
+        if ty.base == "?" {
+            return;
+        }
+        let Some(Node {
+            kind: Enum(variants),
+            name,
+        }) = self
+            .schema
+            .decl
+            .get(self.schema.base(&ty))
+            .copied()
+            .filter(|_| ty.depth == 0)
+        else {
+            self.d.report(
+                "E201",
+                r.path.last().unwrap_or(&r.root),
+                format!("Для match нужен enum, получен {ty}"),
+                None,
+            );
+            return;
+        };
+        let mut seen = Map::new();
+        for (v, body) in arms {
+            if let Some(target) = variants.iter().find(|k| k.text == v.text) {
+                self.d.unique(v, seen.insert(v.s(), v));
+                self.d.index.bind(v, target, scenario);
+            } else {
+                self.d
+                    .report("E101", v, format!("Нет варианта {name}.{v}"), Some(name));
+            }
+            let outer = self.scope.clone();
+            visit(self, body);
+            self.scope = outer;
+        }
+        for v in variants {
+            if !seen.contains_key(v.s()) {
+                self.d.report(
+                    "E202",
+                    r.path.last().unwrap_or(&r.root),
+                    format!("В match пропущен вариант {name}.{v}"),
+                    Some(v),
+                );
+            }
+        }
+    }
+    pub(super) fn invoke(
+        &mut self,
+        scenario: &Token,
+        caller: &Token,
+        t: &Target,
+        assignment: Option<(&'a Token, &[Expr])>,
+    ) {
+        let Some(op) = self.target(scenario, t) else {
+            return;
+        };
+        self.d.index.connect(&op.name, caller);
+        self.d.index.calls.push(CallSite {
+            caller: caller.clone(),
+            callee: op.name.clone(),
+            scenario: scenario.clone(),
+            at: t.module.clone(),
+            operation: t.operation.clone(),
+        });
+        if let Some((binding, args)) = assignment {
+            if self.scope.operation.is_some()
+                && let Some(b) = self.d.index.transports.get(&t.to_string())
+                && b.protocol == "Kafka"
+            {
+                let related = b.at.clone();
+                self.d.report("E202",&t.operation,format!("Для ответа Kafka {t} нужен отдельный обработчик. Синхронное присваивание недопустимо"),Some(&related));
+            }
+            let ty = if let Some(sig) = &op.signature {
+                if args.len() != sig.input.len() {
+                    self.d.report(
+                        "E202",
+                        &t.operation,
+                        format!(
+                            "{t}: ожидалось аргументов {}, получено {}",
+                            sig.input.len(),
+                            args.len()
+                        ),
+                        Some(&op.name),
+                    );
+                }
+                for (i, arg) in args.iter().enumerate() {
+                    let expected = sig.input.get(i).map(|f| self.d.types[&f.name].clone());
+                    let site = match arg {
+                        Expr::Value(r, ..) => r.path.last().unwrap_or(&r.root),
+                        Expr::Literal(v) => v,
+                        _ => binding,
+                    };
+                    self.value(site, arg, expected.as_ref());
+                    self.d.index.connect(site, binding);
+                }
+                Type::new(&format!("@{t}"), 0)
+            } else {
+                self.d.report(
+                    "E201",
+                    &t.operation,
+                    format!("Для вызова {t} нужна сигнатура. Используйте call {t}"),
+                    Some(&op.name),
+                );
+                Type::error()
+            };
+            self.d.index.connect(&op.name, binding);
+            self.d.types.insert(binding.clone(), ty);
+            self.declare(binding, true, false);
+        } else {
+            self.d.report(
+                "W402",
+                &t.module,
+                format!("Черновой вызов {t} без проверки аргументов"),
+                Some(&op.name),
+            );
         }
     }
 }

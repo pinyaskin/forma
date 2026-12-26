@@ -172,6 +172,7 @@ impl Examples {
     fn eval(&self, e: &Expr) -> Value {
         use Expr::*;
         match e {
+            Variant(t) => Ok(V::String(t.text.clone())),
             Literal(t) => literal(t),
             Array(items) => items
                 .iter()

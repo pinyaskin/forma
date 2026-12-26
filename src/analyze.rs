@@ -1,4 +1,5 @@
 use super::*;
+mod bindings;
 mod logical;
 mod rules;
 mod values;
@@ -64,6 +65,7 @@ pub(super) fn primitive(s: &str) -> bool {
 }
 #[derive(Default)]
 struct Schema<'a> {
+    brokers: Map<&'a str, &'a Token>,
     modules: Map<&'a str, &'a Token>,
     operations: Map<String, &'a Operation>,
     decl: Map<&'a str, &'a Node>,
@@ -77,6 +79,12 @@ impl<'a> Schema<'a> {
     fn prepare(&mut self, d: &mut Document, nodes: &[&'a Node]) {
         let mut names = Map::new();
         for &n in nodes {
+            if let Transport(t, _) | Implement(t, _) = &n.kind {
+                d.index
+                    .symbols
+                    .insert(n.name.clone(), format!("{} {t}", n.name));
+                continue;
+            }
             if matches!(n.kind, Let(_) | Loop(..) | Add(..) | Json(..)) {
                 continue;
             }
@@ -96,7 +104,10 @@ impl<'a> Schema<'a> {
                     self.modules.insert(t.s(), t);
                     self.operations(d, t, ops);
                 }
-                if let Resource(_, members) = &n.kind {
+                if let Resource(kind, members) = &n.kind {
+                    if kind.s() == "kafka" {
+                        self.brokers.insert(t.s(), t);
+                    }
                     for m in members {
                         let k = &m.name;
                         d.unique(k, names.insert(k.s(), k));
@@ -127,12 +138,12 @@ impl<'a> Schema<'a> {
                 Module(ops) => {
                     for op in ops {
                         if let Some(sig) = &op.signature {
-                            self.fields(d, &op.name, &sig.input, "input.");
-                            self.fields(d, &op.name, &sig.output, "output.");
+                            self.signature(d, &op.name, sig.view(), "output.");
                         }
                     }
                 }
-                Input(fs) | Contract(_, _, fs, _) => self.fields(d, &n.name, fs, ""),
+                Input(fs) => self.fields(d, &n.name, fs, ""),
+                Contract(..) => self.signature(d, &n.name, n.signature().unwrap(), ""),
                 Resource(_, members) => {
                     for m in members {
                         match &m.kind {
@@ -149,9 +160,8 @@ impl<'a> Schema<'a> {
                                     )
                                 }
                             }
-                            Endpoint(_, _, input, output) => {
-                                self.fields(d, &m.name, input, "input.");
-                                self.fields(d, &m.name, output, "response.")
+                            Endpoint(..) => {
+                                self.signature(d, &m.name, m.signature().unwrap(), "response.")
                             }
                             _ => unreachable!(),
                         }
@@ -235,6 +245,15 @@ impl<'a> Schema<'a> {
         }
         self.resolve(d, n).list(depth)
     }
+    fn signature(&mut self, d: &mut Document, owner: &Token, sig: SignatureView<'_>, prefix: &str) {
+        match sig.output {
+            ResultSpec::Fields(output) => {
+                self.fields(d, owner, sig.input, "input.");
+                self.fields(d, owner, output, prefix);
+            }
+            ResultSpec::Computed(_) => self.fields(d, owner, sig.input, ""),
+        }
+    }
     fn fields(&mut self, d: &mut Document, owner: &Token, fs: &[Field], prefix: &str) {
         let mut seen = Map::new();
         let mut wire = Map::new();
@@ -311,6 +330,7 @@ impl<'a> Schema<'a> {
 }
 #[derive(Default, Clone)]
 struct Scope<'a> {
+    operation: Option<&'a Operation>,
     contract: Option<&'a Node>,
     names: Map<&'a str, (&'a Token, bool)>,
     guards: Vec<Ref>,
@@ -338,8 +358,14 @@ pub(super) fn run(d: &mut Document) {
         writes: Writes::default(),
         shapes: Map::new(),
     };
+    for n in &nodes {
+        if let Transport(t, spec) = &n.kind {
+            a.bind_transport(n, t, spec)
+        }
+    }
     for n in nodes {
         match &n.kind {
+            Implement(t, steps) => a.implement(n, t, steps),
             Scenario(origin, steps) => a.scenario(n, origin.as_ref(), steps),
             Input(fs) => a.inputs(fs),
             Let(_) | Loop(..) | Add(..) | Json(..) => a.step(n),
@@ -378,10 +404,10 @@ impl<'a> Analyzer<'a, '_> {
             self.d.unique(t, self.scope.names.get(t.s()).map(|p| p.0))
         }
         self.scope.names.entry(t.s()).or_insert((t, local));
-        let name = self
-            .scope
-            .contract
-            .map_or_else(|| t.text.clone(), |c| format!("{}.{t}", c.name));
+        let name = self.scope.contract.map_or_else(
+            || t.text.clone(),
+            |c| format!("{}.{t}", self.d.index.symbols[&c.name]),
+        );
         self.d.index.symbols.insert(t.clone(), name);
     }
     fn field(&mut self, o: &Token, (name, fs): (&Token, &[Field]), t: &Token) -> Type {
@@ -476,9 +502,11 @@ impl<'a> Analyzer<'a, '_> {
     }
     fn expr(&mut self, o: &Token, e: &Expr) -> Type {
         match e {
-            Expr::Literal(_) | Expr::Object(..) | Expr::Function(..) | Expr::Array(_) => {
-                self.value(o, e, None)
-            }
+            Expr::Variant(_)
+            | Expr::Literal(_)
+            | Expr::Object(..)
+            | Expr::Function(..)
+            | Expr::Array(_) => self.value(o, e, None),
             Expr::Select(a) => self.access(o, a, None),
             Expr::Call(t, args, path) => {
                 let types: Vec<_> = args.iter().map(|r| self.reference(o, r)).collect();
@@ -571,12 +599,27 @@ impl<'a> Analyzer<'a, '_> {
             self.d.report("E202", o, "Операция требует контракт", None);
         }
         match &n.kind {
+            Match(r, arms) => self.match_arms(o, r, arms, |a, steps| {
+                a.body(steps, Some(o));
+            }),
+            Return(e) => {
+                let expected = self
+                    .scope
+                    .operation
+                    .map(|op| Type::new(&format!("@{}", self.d.index.symbols[&op.name]), 0));
+                self.value(o, e, expected.as_ref());
+            }
+            Invoke(target, args) => {
+                if let (Some(body), Some(op)) = (self.scope.contract, self.scope.operation) {
+                    self.invoke(&body.name, &op.name, target, Some((o, args)));
+                }
+            }
             Let(e) => {
                 if let Some(c) = self.scope.contract {
                     self.d
                         .index
                         .symbols
-                        .insert(o.clone(), format!("{}.{o}", c.name));
+                        .insert(o.clone(), format!("{}.{o}", self.d.index.symbols[&c.name]));
                 }
                 let ty = self.expr(o, e);
                 self.d.types.insert(o.clone(), ty);
@@ -590,10 +633,7 @@ impl<'a> Analyzer<'a, '_> {
                 let ty = self.expr(o, e);
                 self.d.mismatch(o, "bool", ty);
                 let outer = self.scope.clone();
-                for step in steps {
-                    self.d.index.connect(o, &step.name);
-                    self.step(step)
-                }
+                self.body(steps, Some(o));
                 self.scope = outer;
             }
             Update(a, r) => {
@@ -651,10 +691,7 @@ impl<'a> Analyzer<'a, '_> {
                     }
                     _ => unreachable!(),
                 }
-                for step in steps {
-                    self.d.index.connect(o, &step.name);
-                    self.step(step)
-                }
+                self.body(steps, Some(o));
                 self.scope = outer;
             }
             Remove(ids, target) => {

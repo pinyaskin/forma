@@ -6,7 +6,9 @@ mod diff;
 mod example;
 mod parser;
 mod project;
+mod transport;
 pub use project::{Project, load_project};
+pub use transport::*;
 mod render;
 pub use diff::diff;
 pub use parser::compile;
@@ -129,6 +131,7 @@ pub struct Assignment {
 }
 #[derive(Clone, Debug, Serialize)]
 pub enum Expr {
+    Variant(Token),
     Literal(Token),
     Array(Vec<Expr>),
     Object(Option<Token>, Vec<Assignment>),
@@ -147,6 +150,43 @@ pub struct Node {
 pub struct Signature {
     pub input: Vec<Field>,
     pub output: Vec<Field>,
+}
+/// A schema declares the result, while an autonomous HTTP contract computes it.
+pub struct SignatureView<'a> {
+    pub input: &'a [Field],
+    pub output: ResultSpec<'a>,
+}
+pub enum ResultSpec<'a> {
+    Fields(&'a [Field]),
+    Computed(Option<&'a Expr>),
+}
+impl Signature {
+    pub fn view(&self) -> SignatureView<'_> {
+        SignatureView {
+            input: &self.input,
+            output: ResultSpec::Fields(&self.output),
+        }
+    }
+}
+impl Node {
+    pub fn signature(&self) -> Option<SignatureView<'_>> {
+        match &self.kind {
+            Endpoint(_, _, input, output) => Some(SignatureView {
+                input,
+                output: ResultSpec::Fields(output),
+            }),
+            Contract(_, _, input, steps) => {
+                let Response(_, body, _) = &steps.last()?.kind else {
+                    return None;
+                };
+                Some(SignatureView {
+                    input,
+                    output: ResultSpec::Computed(body.as_deref()),
+                })
+            }
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Operation {
@@ -180,6 +220,11 @@ pub struct CallSite {
 }
 #[derive(Clone, Debug, Serialize)]
 pub enum Kind {
+    Transport(Target, Box<WireSpec>),
+    Implement(Target, Vec<Node>),
+    Invoke(Target, Vec<Expr>),
+    Return(Box<Expr>),
+    Match(Ref, Vec<(Token, Vec<Node>)>),
     Service {
         owners: Vec<Token>,
         modules: Vec<Token>,
@@ -207,6 +252,8 @@ pub enum Kind {
 use Kind::*;
 #[derive(Default, Debug)]
 pub struct Index {
+    pub transports: Map<String, Binding>,
+    pub implementations: Map<String, Token>,
     pub placements: Map<String, Placement>,
     pub operation_modules: Map<Token, String>,
     pub calls: Vec<CallSite>,
@@ -229,6 +276,10 @@ impl Index {
             }
             let entry = if self.imports.contains_key(at) {
                 ("Импорт", &at.pos)
+            } else if self.transports.get(name).is_some_and(|b| b.at == *at) {
+                ("Транспорт", &at.pos)
+            } else if self.implementations.get(name) == Some(at) {
+                ("Реализация", &at.pos)
             } else if self.placements.get(name).is_some_and(|p| p.at == *at) {
                 ("Размещение", &at.pos)
             } else if let Some(site) = calls.get(at) {

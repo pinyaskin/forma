@@ -1,4 +1,5 @@
 use super::*;
+mod transport_syntax;
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -133,7 +134,11 @@ pub(super) fn parse(file: &str, source: &str) -> Document {
                 column: 1,
             },
         });
-        let mut p = Syntax { tokens, i: 0 };
+        let mut p = Syntax {
+            tokens,
+            i: 0,
+            implementing: false,
+        };
         match p.file(&mut doc.imports) {
             Ok(nodes) => doc.blocks.push(Block { start, end, nodes }),
             Err((code, msg)) => doc.report(code, &p.tokens[p.i], msg, None),
@@ -144,6 +149,7 @@ pub(super) fn parse(file: &str, source: &str) -> Document {
 
 type Parsed<T> = Result<T, (&'static str, String)>;
 struct Syntax {
+    implementing: bool,
     tokens: Vec<Token>,
     i: usize,
 }
@@ -529,8 +535,12 @@ impl Syntax {
                     self.take();
                     let name = self.id()?;
                     self.want(":")?;
-                    let kind = self.want("postgres|rest")?;
-                    let members = if kind.s() == "postgres" {
+                    let kind = self.want("postgres|rest|kafka")?;
+                    let members = if kind.s() == "kafka" {
+                        self.open()?;
+                        self.close()?;
+                        vec![]
+                    } else if kind.s() == "postgres" {
                         self.block(|p| {
                             p.want("table")?;
                             Ok(Node {
@@ -544,6 +554,25 @@ impl Syntax {
                     Node {
                         name,
                         kind: Resource(kind, members),
+                    }
+                }
+                "implement" => {
+                    let name = self.take();
+                    let target = self.target()?;
+                    self.implementing = true;
+                    let steps = self.items(Self::step)?;
+                    self.implementing = false;
+                    Node {
+                        name,
+                        kind: Implement(target, steps),
+                    }
+                }
+                "contract" if self.tokens.get(self.i + 2).is_some_and(|t| t.s() == ".") => {
+                    let name = self.take();
+                    let target = self.target()?;
+                    Node {
+                        name,
+                        kind: Transport(target, Box::new(self.transport()?)),
                     }
                 }
                 "contract" => {
@@ -630,6 +659,27 @@ impl Syntax {
         })
     }
     fn step(&mut self) -> Parsed<Node> {
+        if self.implementing && self.s() == "match" {
+            let name = self.take();
+            let r = self.reference()?;
+            let arms = self.items(|p| {
+                let choice = p.id()?;
+                p.want("=")?;
+                p.want(">")?;
+                Ok((choice, p.items(Self::step)?))
+            })?;
+            return Ok(Node {
+                name,
+                kind: Match(r, arms),
+            });
+        }
+        if self.implementing && self.s() == "return" {
+            let name = self.take();
+            return Ok(Node {
+                name,
+                kind: Return(Box::new(self.object(None)?)),
+            });
+        }
         if self.s() == "response" {
             return Err((
                 "E202",
@@ -641,7 +691,13 @@ impl Syntax {
             "let" => {
                 name = self.id()?;
                 self.want("=")?;
-                Let(Box::new(self.expr()?))
+                if self.implementing && self.tokens.get(self.i + 1).is_some_and(|t| t.s() == ".") {
+                    let target = self.target()?;
+                    self.want("(")?;
+                    Invoke(target, self.args(")")?)
+                } else {
+                    Let(Box::new(self.expr()?))
+                }
             }
             "add" => {
                 self.want("to")?;
@@ -653,7 +709,7 @@ impl Syntax {
                 };
                 Add(r, Box::new(self.object(ty)?))
             }
-            "when" if self.eat("invalid") => {
+            "when" if !self.implementing && self.eat("invalid") => {
                 self.want("input")?;
                 self.open()?;
                 let r = self.response()?;
@@ -661,7 +717,18 @@ impl Syntax {
                 Branch(None, vec![r])
             }
             "when" => {
-                let e = self.expr()?;
+                let mut e = self.expr()?;
+                if self.implementing && matches!(self.s(), ">" | "<") {
+                    let mut op = self.take();
+                    let right = self.expr()?;
+                    let args = if op.s() == ">" {
+                        vec![right, e]
+                    } else {
+                        vec![e, right]
+                    };
+                    op.text = "lt".into();
+                    e = Expr::Function(op, args, vec![]);
+                }
                 if self.eat("is") {
                     let Expr::Value(r, None, None) = e else {
                         return self.fail("ссылка на список");
@@ -673,7 +740,7 @@ impl Syntax {
                     When(
                         Box::new(e),
                         self.block(|p| {
-                            if p.s() == "response" {
+                            if !p.implementing && p.s() == "response" {
                                 p.response()
                             } else {
                                 p.step()
@@ -818,6 +885,9 @@ impl Syntax {
             return self.object(Some(name));
         }
         if self.s() != "(" {
+            if self.implementing && matches!(self.s(), "}" | "," | "\n" | ")" | "]" | "if") {
+                return Ok(Variant(name));
+            }
             if name.s() == "sum" {
                 return Ok(Value(self.reference()?, Some(name), None));
             }

@@ -1,4 +1,5 @@
 use super::*;
+mod integrations;
 mod logical;
 mod services;
 fn escape(s: &str) -> String {
@@ -150,6 +151,33 @@ impl Document {
     fn node(&self, n: &Node) -> String {
         let id = code(&n.name);
         match &n.kind {
+            Transport(t, _) => format!(
+                "**Контракт {}**\n\n{}",
+                code(t),
+                code(self.index.transports[&t.to_string()].summary())
+            ),
+            Implement(t, body) => {
+                format!("**Реализация {}**\n\n{}", code(t), self.steps(body, false))
+            }
+            Invoke(t, args) => format!(
+                "{id} = {}",
+                code(format!(
+                    "{t}({})",
+                    args.iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+            ),
+            Return(e) => format!("Вернуть {}.", code(e)),
+            Match(r, arms) => format!(
+                "Проверить {}\n{}",
+                code(r),
+                arms.iter()
+                    .map(|(v, steps)| format!("- {}\n{}", code(v), self.steps(steps, true)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
             Service { owners, modules } => services::describe(&n.name, owners, modules),
             Enum(_) | Module(_) | Scenario(..) => logical::describe(n),
             Alias(t, d, max) => table(
@@ -213,7 +241,11 @@ impl Document {
                     .unwrap_or_default()
             ),
             Let(e) => match e.as_ref() {
-                Expr::Object(..) | Expr::Function(..) | Expr::Literal(_) | Expr::Array(_) => {
+                Expr::Variant(_)
+                | Expr::Object(..)
+                | Expr::Function(..)
+                | Expr::Literal(_)
+                | Expr::Array(_) => {
                     format!("{id} = {}.", code(e))
                 }
                 Expr::Value(r, None, _) => format!("{id} = {}.", code(r)),
@@ -299,7 +331,7 @@ impl Display for Expr {
                 .join(", ")
         }
         match self {
-            Literal(t) => write!(f, "{t}"),
+            Variant(t) | Literal(t) => write!(f, "{t}"),
             Array(items) => write!(f, "[{}]", join(items)),
             Object(ty, fields) => {
                 if let Some(t) = ty {

@@ -5,7 +5,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-const USAGE: &str = "forma check файл [--level logical|deployment] [--json] [--strict] | render файл [--view logical|services] [-o путь] | refs файл имя | diff файл файл";
+const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations] [-o путь] | refs файл имя | diff файл файл";
 fn save(input: &str, output: &str, text: &str) -> io::Result<()> {
     let path = Path::new(output);
     if path.try_exists()? && same_file::is_same_file(input, path)? {
@@ -50,7 +50,9 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
         mode = flags.get(i + 1).copied().unwrap_or("");
         if !matches!(
             (cmd, mode),
-            (_, "logical") | ("render", "services") | ("check", "deployment")
+            (_, "logical")
+                | ("render", "services" | "integrations")
+                | ("check", "deployment" | "implementation")
         ) {
             return Err(USAGE.into());
         }
@@ -97,7 +99,9 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let extra = if mode == "deployment" && doc.valid() {
+    let extra = if mode == "implementation" && doc.valid() {
+        doc.implementation_warnings()
+    } else if mode == "deployment" && doc.valid() {
         doc.deployment_warnings()
     } else {
         vec![]
@@ -129,6 +133,7 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
             let text = match mode {
                 "logical" => doc.render_logical()?,
                 "services" => doc.render_services()?,
+                "integrations" => doc.render_integrations()?,
                 _ => doc.render()?,
             };
             if opts.is_empty() {

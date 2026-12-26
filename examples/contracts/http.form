@@ -1,0 +1,11 @@
+import bank.capabilities { Antifraud, Ledger }
+
+contract Antifraud.check {
+    http POST "/checks"
+    response 200
+}
+
+contract Ledger.transfer {
+    grpc "/bank.Ledger/Transfer"
+    idempotent by order.id
+}

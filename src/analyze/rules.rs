@@ -76,7 +76,9 @@ impl Writes {
             return;
         };
         d.index.conditions.insert(t.clone(), scope.guards.clone());
-        if matches!(&c.kind,Contract(v,..) if v.s()=="GET") {
+        if matches!(&c.kind,Contract(v,..) if v.s()=="GET")
+            || matches!(&c.kind,Implement(t,_) if d.index.transports.get(&t.to_string()).is_some_and(|b|b.protocol=="HTTP" && b.route.starts_with("GET ")))
+        {
             let condition = if scope.guards.is_empty() {
                 "без условия".into()
             } else {

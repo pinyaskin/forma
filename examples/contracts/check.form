@@ -1,0 +1,8 @@
+import bank.capabilities { Antifraud, Decision }
+
+implement Antifraud.check {
+    when :order.amount > 100000 {
+        return { decision = rejected }
+    }
+    return { decision = approved }
+}

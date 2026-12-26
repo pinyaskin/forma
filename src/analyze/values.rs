@@ -53,6 +53,27 @@ impl Analyzer<'_, '_> {
     }
     pub(super) fn value(&mut self, o: &Token, e: &Expr, expected: Option<&Type>) -> Type {
         let ty = match e {
+            Expr::Variant(v) => {
+                if let Some(ty) = expected
+                    && ty.depth == 0
+                    && let Some(Node {
+                        kind: Enum(variants),
+                        name,
+                    }) = self.schema.decl.get(self.schema.base(ty)).copied()
+                {
+                    if let Some(k) = variants.iter().find(|k| k.text == v.text) {
+                        self.d.index.bind(v, k, o);
+                    } else {
+                        self.d
+                            .report("E101", v, format!("Нет варианта {name}.{v}"), Some(name));
+                    }
+                    ty.clone()
+                } else {
+                    self.d
+                        .report("E201", v, "Имя варианта требует поля типа enum", None);
+                    Type::error()
+                }
+            }
             Expr::Literal(t) => {
                 if t.s() == "null" {
                     Type::new("null", 0)

@@ -132,7 +132,12 @@ impl Document {
             }
         }
         for c in &self.index.calls {
-            if self.index.boundary(c) == Boundary::CrossService {
+            if self.index.boundary(c) == Boundary::CrossService
+                && !self
+                    .index
+                    .transports
+                    .contains_key(&self.index.symbols[&c.callee])
+            {
                 let target = &self.index.symbols[&c.callee];
                 warn(
                     "W405",
@@ -267,7 +272,7 @@ fn sites(d: &Document, group: &[&CallSite]) -> Set<String> {
         .map(|c| {
             format!(
                 "{} → {} → {}",
-                c.at.pos, c.scenario, d.index.symbols[&c.callee]
+                c.at.pos, d.index.symbols[&c.scenario], d.index.symbols[&c.callee]
             )
         })
         .collect()
@@ -301,7 +306,10 @@ pub(super) fn compare(old: &Document, new: &Document) -> Vec<String> {
         return out;
     }
     for (which, d) in [("Исходный", old), ("Новый", new)] {
-        if !d.nodes().any(|n| matches!(n.kind, Scenario(..))) {
+        if !d
+            .nodes()
+            .any(|n| matches!(n.kind, Scenario(..) | Implement(..)))
+        {
             out.push(format!(
                 "{which} снимок не содержит сценариев и тел для поиска вызовов."
             ));
@@ -372,9 +380,13 @@ pub(super) fn compare(old: &Document, new: &Document) -> Vec<String> {
             transition(boundary(from), boundary(to))
         ));
         if to == Some(Boundary::CrossService) {
-            out.push(format!(
-                "  Транспорт      не проверено, отсутствует contract {callee}"
-            ));
+            if let Some(b) = new.index.transports.get(callee) {
+                out.push(format!("  Транспорт      {}", b.summary()));
+            } else {
+                out.push(format!(
+                    "  Транспорт      не проверено, отсутствует contract {callee}"
+                ));
+            }
             if from == Some(Boundary::Internal) {
                 added += 1;
                 out.push("  Ревью          Как обработать потерю ответа и повторный вызов?".into());

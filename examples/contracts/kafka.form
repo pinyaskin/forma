@@ -1,0 +1,16 @@
+import bank.capabilities { Antifraud, Ledger }
+
+resource payments_bus: kafka {}
+
+contract Antifraud.check {
+    kafka payments_bus
+    request "fraud.requested" key order.id
+    response "fraud.completed" key header "transfer-id"
+    correlate order.id with header "transfer-id"
+    delivery at_least_once
+}
+
+contract Ledger.transfer {
+    grpc "/bank.Ledger/Transfer"
+    idempotent by order.id
+}

@@ -175,7 +175,7 @@ impl Names<'_> {
     fn expr(&mut self, e: &mut Expr) {
         use Expr::*;
         match e {
-            Literal(_) => (),
+            Literal(_) | Variant(_) => (),
             Array(args) | Function(_, args, _) => {
                 for e in args {
                     self.expr(e)
@@ -230,6 +230,38 @@ impl Names<'_> {
     fn node(&mut self, n: &mut Node) {
         let input = matches!(n.kind, Input(_));
         match &mut n.kind {
+            Match(_, arms) => {
+                for (_, steps) in arms {
+                    for step in steps {
+                        self.node(step)
+                    }
+                }
+            }
+            Transport(t, spec) => {
+                self.global(&mut t.module);
+                match &mut spec.protocol {
+                    Protocol::Http {
+                        input: Some(fs), ..
+                    } => self.fields(fs),
+                    Protocol::Kafka(k) => self.global(&mut k.bus),
+                    _ => (),
+                }
+            }
+            Implement(t, steps) => {
+                self.global(&mut t.module);
+                self.contract = true;
+                for step in steps {
+                    self.node(step)
+                }
+                self.contract = false;
+            }
+            Invoke(t, args) => {
+                self.global(&mut t.module);
+                for e in args {
+                    self.expr(e)
+                }
+            }
+            Return(e) => self.expr(e),
             Service { modules, .. } => {
                 qualify(self.pkg, &mut n.name);
                 for m in modules {
