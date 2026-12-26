@@ -2,7 +2,7 @@
 
 Локальный компилятор требований на Rust. Читает UTF-8 Markdown с блоками `forma` или чистый исходник `.form`, проверяет схемы и правила, находит зависимости и собирает русскоязычный Markdown. Описание языка см. в [FORMA_SPEC.md](FORMA_SPEC.md).
 
-Первый этап [архитектурного расширения](FORMA_ARCHITECTURE_SPEC.md) поддерживает локальные пакеты и импорты. См. [пример проекта](examples/packages/forma.toml).
+Реализованы первые два этапа [архитектурного расширения](FORMA_ARCHITECTURE_SPEC.md) — локальные пакеты, импорты, модули и сценарии. См. [пример проекта](examples/logical/forma.toml).
 
 ## Локальные пакеты
 
@@ -14,7 +14,22 @@ cargo run --locked -- refs examples/packages/forma.toml bank.model.Order.id
 
 Каждая секция `[[packages]]` задаёт имя `name`, точную версию `version` и список `files`. Пути отсчитываются от каталога манифеста. Объявления пакета видны во всех его файлах. Запись `import bank.model { Order }` открывает имя `Order` во всех блоках текущего документа. Для прямой ссылки на тип `TransferId` из поля заявки его нужно импортировать отдельно.
 
-Для проектов доступны `check` и `refs`. В выводе `refs` импорты отделены от использований. Команды `render` и `diff` пока работают с отдельными документами.
+## Модули и сценарии
+
+В [наброске](examples/logical/draft.form) объявлены три операции без сигнатур. Оба вызова исходят из `Transfers.create`, указанной в `scenario own_transfer for Transfers.create`. Сценарий без `for` обозначает внешнего участника.
+
+```sh
+cargo run --locked -- render examples/logical/draft.form --view logical
+cargo run --locked -- check examples/logical/forma.toml --level logical --strict --json
+cargo run --locked -- refs examples/logical/forma.toml bank.capabilities.Ledger.transfer
+cargo run --locked -- render examples/logical/forma.toml --view logical -o target/logical.md
+```
+
+Операция без сигнатуры даёт предупреждение `W401`, черновой шаг `call` — `W402`. Явные `input {}` и `output {}` задают пустые наборы полей. Опечатка в имени операции остаётся ошибкой даже в наброске.
+
+В [уточнённой модели](examples/logical/modules.form) описаны входы, результаты и перечисления. [Сценарий в Markdown](examples/logical/journeys.form.md) получает параметры из исходной операции. Компилятор проверяет позиционные аргументы, обращения к полям и все варианты `match`. Локальные значения ветки видны только внутри неё.
+
+Для проектов уровень `logical` и одноимённое представление выбраны по умолчанию. Рендер создаёт Markdown с графом Mermaid, таблицами и ветками сценариев. В выводе `refs` различаются импорты, вызовы, источники сценариев и остальные использования. Сравнение `diff` пока доступно только для отдельных документов.
 
 ## Сборка и CI
 

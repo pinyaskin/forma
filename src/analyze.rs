@@ -1,4 +1,5 @@
 use super::*;
+mod logical;
 mod rules;
 mod values;
 use rules::*;
@@ -63,6 +64,8 @@ pub(super) fn primitive(s: &str) -> bool {
 }
 #[derive(Default)]
 struct Schema<'a> {
+    modules: Map<&'a str, &'a Token>,
+    operations: Map<String, &'a Operation>,
     decl: Map<&'a str, &'a Node>,
     resolving: Set<String>,
     bases: Map<String, String>,
@@ -79,7 +82,7 @@ impl<'a> Schema<'a> {
             }
             let t = &n.name;
             d.index.symbols.insert(t.clone(), t.text.clone());
-            if matches!(n.kind, Alias(..) | Entity(..)) {
+            if matches!(n.kind, Alias(..) | Entity(..) | Enum(..)) {
                 d.unique(t, self.decl.insert(t.s(), n).map(|n| &n.name));
                 if primitive(t.s()) {
                     d.report("E102", t, format!("Встроенный тип {t}"), None)
@@ -89,6 +92,10 @@ impl<'a> Schema<'a> {
                 }
             } else {
                 d.unique(t, names.insert(t.s(), t));
+                if let Module(ops) = &n.kind {
+                    self.modules.insert(t.s(), t);
+                    self.operations(d, t, ops);
+                }
                 if let Resource(_, members) = &n.kind {
                     for m in members {
                         let k = &m.name;
@@ -110,12 +117,20 @@ impl<'a> Schema<'a> {
             }
         }
         for &n in nodes {
-            if matches!(n.kind, Alias(..) | Entity(..)) {
+            if matches!(n.kind, Alias(..) | Entity(..) | Enum(..)) {
                 self.resolve(d, n);
             }
         }
         for &n in nodes {
             match &n.kind {
+                Module(ops) => {
+                    for op in ops {
+                        if let Some(sig) = &op.signature {
+                            self.fields(d, &op.name, &sig.input, "input.");
+                            self.fields(d, &op.name, &sig.output, "output.");
+                        }
+                    }
+                }
                 Input(fs) | Contract(_, _, fs, _) => self.fields(d, &n.name, fs, ""),
                 Resource(_, members) => {
                     for m in members {
@@ -155,6 +170,15 @@ impl<'a> Schema<'a> {
         }
         self.resolving.insert(t.text.clone());
         let ty = match &n.kind {
+            Enum(variants) => {
+                let mut seen = Map::new();
+                for v in variants {
+                    d.unique(v, seen.insert(v.s(), v));
+                    d.index.symbols.insert(v.clone(), format!("{t}.{v}"));
+                    d.index.connect(v, t);
+                }
+                Type::new(t.s(), 0)
+            }
             Alias(at, depth, limit) => {
                 let target = self.ty(d, t, at, *depth);
                 let base = self.base(&target).to_owned();
@@ -229,9 +253,10 @@ impl<'a> Schema<'a> {
             }
             d.unique(t, seen.get(t.s()).copied());
             seen.entry(t.s()).or_insert(t);
+            let parent = d.index.symbols.get(owner).map_or(owner.s(), String::as_str);
             d.index
                 .symbols
-                .insert(t.clone(), format!("{owner}.{prefix}{t}"));
+                .insert(t.clone(), format!("{parent}.{prefix}{t}"));
             d.index.connect(t, owner);
             let ty = self.ty(d, t, &f.ty, f.depth);
             if let Some(default) = &f.default {
@@ -314,6 +339,7 @@ pub(super) fn run(d: &mut Document) {
     };
     for n in nodes {
         match &n.kind {
+            Scenario(origin, steps) => a.scenario(n, origin.as_ref(), steps),
             Input(fs) => a.inputs(fs),
             Let(_) | Loop(..) | Add(..) | Json(..) => a.step(n),
             Contract(_, _, fs, steps) => {

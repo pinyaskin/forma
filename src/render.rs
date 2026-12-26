@@ -1,4 +1,5 @@
 use super::*;
+mod logical;
 fn escape(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
@@ -148,6 +149,7 @@ impl Document {
     fn node(&self, n: &Node) -> String {
         let id = code(&n.name);
         match &n.kind {
+            Enum(_) | Module(_) | Scenario(..) => logical::describe(n),
             Alias(t, d, max) => table(
                 &format!("Тип {id}"),
                 &format!(

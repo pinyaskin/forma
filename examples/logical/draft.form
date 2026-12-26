@@ -1,0 +1,16 @@
+module Transfers {
+    operation create
+}
+
+module Antifraud {
+    operation check
+}
+
+module Ledger {
+    operation transfer
+}
+
+scenario own_transfer for Transfers.create {
+    call Antifraud.check
+    call Ledger.transfer
+}

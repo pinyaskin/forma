@@ -5,8 +5,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-const USAGE: &str =
-    "forma check файл [--json] [--strict] | render файл [-o путь] | refs файл имя | diff файл файл";
+const USAGE: &str = "forma check файл [--level logical] [--json] [--strict] | render файл [--view logical] [-o путь] | refs файл имя | diff файл файл";
 fn save(input: &str, output: &str, text: &str) -> io::Result<()> {
     let path = Path::new(output);
     if path.try_exists()? && same_file::is_same_file(input, path)? {
@@ -34,6 +33,23 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
     let &[cmd, file, ref opts @ ..] = args else {
         return Err(USAGE.into());
     };
+    let mut flags = opts.to_vec();
+    let selector = match cmd {
+        "check" => "--level",
+        "render" => "--view",
+        _ => "",
+    };
+    let mut logical = false;
+    if !selector.is_empty()
+        && let Some(i) = flags.iter().position(|s| *s == selector)
+    {
+        if flags.get(i + 1) != Some(&"logical") {
+            return Err(USAGE.into());
+        }
+        flags.drain(i..i + 2);
+        logical = true;
+    }
+    let opts = flags.as_slice();
     let valid = match cmd {
         "check" => matches!(
             opts,
@@ -51,12 +67,25 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
     if !valid {
         return Err(USAGE.into());
     }
-    if (cmd == "render" && file.ends_with(".toml"))
-        || (cmd == "diff" && (file.ends_with(".toml") || opts[0].ends_with(".toml")))
-    {
-        return Err("Для проектов пока доступны check и refs".into());
+    if cmd == "diff" && (file.ends_with(".toml") || opts[0].ends_with(".toml")) {
+        return Err("Сравнение проектов пока не поддерживается".into());
     }
-    let doc = read(file)?;
+    let doc = if cmd == "render" && file.ends_with(".toml") {
+        logical = true;
+        let project = forma::load_project(Path::new(file))?;
+        if let ["-o", output] = opts
+            && Path::new(output).try_exists()?
+        {
+            for src in project.files.keys() {
+                if same_file::is_same_file(src, output)? {
+                    return Err("Нельзя перезаписать исходник".into());
+                }
+            }
+        }
+        project.document
+    } else {
+        read(file)?
+    };
     let other = if cmd == "diff" {
         Some(read(opts[0])?)
     } else {
@@ -84,19 +113,22 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
         return Ok(1);
     }
     match cmd {
-        "render" if opts.is_empty() => write!(out, "{}", doc.render()?)?,
-        "render" => save(file, opts[1], &doc.render()?)?,
+        "render" => {
+            let text = if logical {
+                doc.render_logical()?
+            } else {
+                doc.render()?
+            };
+            if opts.is_empty() {
+                write!(out, "{text}")?
+            } else {
+                save(file, opts[1], &text)?
+            }
+        }
         "refs" => {
             if file.ends_with(".toml") {
-                for (label, entries) in [
-                    ("Импорт", &doc.index.imports),
-                    ("Использование", &doc.index.uses),
-                ] {
-                    for (at, target) in entries {
-                        if doc.index.symbols.get(target).is_some_and(|s| s == opts[0]) {
-                            writeln!(out, "{label}  {}", at.pos)?;
-                        }
-                    }
+                for (label, pos) in doc.index.project_refs(opts[0]) {
+                    writeln!(out, "{label}  {pos}")?;
                 }
             } else {
                 for p in doc.index.refs(opts[0]) {

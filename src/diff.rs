@@ -2,6 +2,9 @@ use super::*;
 impl Node {
     fn key(&self) -> String {
         let k = match self.kind {
+            Enum(..) => "enum",
+            Module(..) => "module",
+            Scenario(..) => "scenario",
             Alias(..) => "alias",
             Entity(_) => "entity",
             Input(_) => "input",

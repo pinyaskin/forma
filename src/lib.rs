@@ -142,7 +142,45 @@ pub struct Node {
     pub kind: Kind,
 }
 #[derive(Clone, Debug, Serialize)]
+pub struct Signature {
+    pub input: Vec<Field>,
+    pub output: Vec<Field>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Operation {
+    pub name: Token,
+    pub signature: Option<Signature>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Target {
+    pub module: Token,
+    pub operation: Token,
+}
+impl Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}.{}", self.module, self.operation)
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+pub enum ScenarioStep {
+    Draft(Target),
+    Invoke(Token, Target, Vec<Expr>),
+    Let(Token, Box<Expr>),
+    Match(Ref, Vec<(Token, Vec<ScenarioStep>)>),
+}
+#[derive(Debug)]
+pub struct CallSite {
+    pub caller: Token,
+    pub callee: Token,
+    pub scenario: Token,
+    pub at: Token,
+    pub operation: Token,
+}
+#[derive(Clone, Debug, Serialize)]
 pub enum Kind {
+    Enum(Vec<Token>),
+    Module(Vec<Operation>),
+    Scenario(Option<Target>, Vec<ScenarioStep>),
     Alias(Token, usize, Option<Token>),
     Entity(Vec<Field>),
     Input(Vec<Field>),
@@ -163,6 +201,8 @@ pub enum Kind {
 use Kind::*;
 #[derive(Default, Debug)]
 pub struct Index {
+    pub calls: Vec<CallSite>,
+    pub origins: Map<Token, Token>,
     pub imports: Map<Token, Token>,
     pub assignments: Map<Token, String>,
     pub symbols: Map<Token, String>,
@@ -172,6 +212,27 @@ pub struct Index {
     pub conditions: Map<Token, Vec<Ref>>,
 }
 impl Index {
+    pub fn project_refs(&self, name: &str) -> Vec<(&'static str, &Pos)> {
+        let mut refs = vec![];
+        let calls: Map<_, _> = self.calls.iter().map(|c| (&c.operation, &c.at)).collect();
+        for (at, target) in self.imports.iter().chain(&self.uses) {
+            if self.symbols.get(target).is_none_or(|s| s != name) {
+                continue;
+            }
+            let entry = if self.imports.contains_key(at) {
+                ("Импорт", &at.pos)
+            } else if let Some(site) = calls.get(at) {
+                ("Вызов", &site.pos)
+            } else if self.origins.values().any(|t| t == target) {
+                ("Источник сценария", &at.pos)
+            } else {
+                ("Использование", &at.pos)
+            };
+            refs.push(entry);
+        }
+        refs.sort();
+        refs
+    }
     fn connect(&mut self, target: &Token, owner: &Token) {
         if target != owner {
             self.consumers

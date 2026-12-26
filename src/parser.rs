@@ -353,6 +353,66 @@ impl Syntax {
             kind: Endpoint(verb, path, input, output),
         })
     }
+    fn items<T>(&mut self, mut parse: impl FnMut(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
+        self.open()?;
+        let mut items = vec![];
+        while !self.eat("}") {
+            items.push(parse(self)?);
+            self.boundary()?;
+        }
+        Ok(items)
+    }
+    fn operation(&mut self) -> Parsed<Operation> {
+        self.want("operation")?;
+        let name = self.id()?;
+        let signature = if self.s() == "{" {
+            self.open()?;
+            self.want("input")?;
+            let input = self.items(|p| p.field("entity"))?;
+            self.lines();
+            self.want("output")?;
+            let output = self.items(|p| p.field("entity"))?;
+            self.close()?;
+            Some(Signature { input, output })
+        } else {
+            None
+        };
+        Ok(Operation { name, signature })
+    }
+    fn target(&mut self) -> Parsed<Target> {
+        let module = self.symbol()?;
+        self.want(".")?;
+        Ok(Target {
+            module,
+            operation: self.id()?,
+        })
+    }
+    fn scenario_step(&mut self) -> Parsed<ScenarioStep> {
+        use ScenarioStep as S;
+        if self.eat("call") {
+            return Ok(S::Draft(self.target()?));
+        }
+        if self.eat("match") {
+            let r = self.reference()?;
+            let arms = self.items(|p| {
+                let variant = p.id()?;
+                p.want("=")?;
+                p.want(">")?;
+                Ok((variant, p.items(Self::scenario_step)?))
+            })?;
+            return Ok(S::Match(r, arms));
+        }
+        self.want("let")?;
+        let name = self.id()?;
+        self.want("=")?;
+        if self.tokens.get(self.i + 1).is_some_and(|t| t.s() == ".") {
+            let target = self.target()?;
+            self.want("(")?;
+            Ok(S::Invoke(name, target, self.args(")")?))
+        } else {
+            Ok(S::Let(name, Box::new(self.expr()?)))
+        }
+    }
     fn import(&mut self) -> Parsed<project::Import> {
         let mut package = self.id()?;
         while self.eat(".") {
@@ -379,6 +439,41 @@ impl Syntax {
                 continue;
             }
             nodes.push(match self.s() {
+                "module" => {
+                    self.take();
+                    Node {
+                        name: self.symbol()?,
+                        kind: Module(self.items(Self::operation)?),
+                    }
+                }
+                "enum" => {
+                    self.take();
+                    let name = self.symbol()?;
+                    self.open()?;
+                    let mut variants = vec![self.id()?];
+                    while self.eat(",") {
+                        self.lines();
+                        variants.push(self.id()?)
+                    }
+                    self.close()?;
+                    Node {
+                        name,
+                        kind: Enum(variants),
+                    }
+                }
+                "scenario" => {
+                    self.take();
+                    let name = self.id()?;
+                    let origin = if self.eat("for") {
+                        Some(self.target()?)
+                    } else {
+                        None
+                    };
+                    Node {
+                        name,
+                        kind: Scenario(origin, self.items(Self::scenario_step)?),
+                    }
+                }
                 "type" => {
                     self.take();
                     let name = self.symbol()?;

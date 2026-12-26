@@ -15,7 +15,8 @@ fn declarations(unit: &Document) -> Vec<&Token> {
                 names.push(&n.name);
                 names.extend(members.iter().map(|m| &m.name));
             }
-            Alias(..) | Entity(..) | Contract(..) | Let(_) => names.push(&n.name),
+            Alias(..) | Entity(..) | Contract(..) | Let(_) | Enum(..) | Module(..)
+            | Scenario(..) => names.push(&n.name),
             _ => (),
         }
     }
@@ -43,7 +44,7 @@ pub(super) fn link(project: &mut Project, mut units: Map<String, Document>) {
                         values.insert(format!("{pkg}.{}", f.name), file.clone());
                     }
                 }
-                Alias(..) | Entity(..) if analyze::primitive(n.name.s()) => {
+                Alias(..) | Entity(..) | Enum(..) if analyze::primitive(n.name.s()) => {
                     d.report("E102", &n.name, "Имя встроенного типа", None)
                 }
                 _ => (),
@@ -200,9 +201,48 @@ impl Names<'_> {
             Select(a) => self.access(a),
         }
     }
+    fn scenario(&mut self, steps: &mut [ScenarioStep]) {
+        use ScenarioStep as S;
+        for step in steps {
+            match step {
+                S::Draft(t) => self.global(&mut t.module),
+                S::Invoke(_, t, args) => {
+                    self.global(&mut t.module);
+                    for e in args {
+                        self.expr(e)
+                    }
+                }
+                S::Let(_, e) => self.expr(e),
+                S::Match(_, arms) => {
+                    for (_, body) in arms {
+                        self.scenario(body)
+                    }
+                }
+            }
+        }
+    }
     fn node(&mut self, n: &mut Node) {
         let input = matches!(n.kind, Input(_));
         match &mut n.kind {
+            Enum(_) => qualify(self.pkg, &mut n.name),
+            Module(ops) => {
+                qualify(self.pkg, &mut n.name);
+                for op in ops {
+                    if let Some(sig) = &mut op.signature {
+                        self.fields(&mut sig.input);
+                        self.fields(&mut sig.output);
+                    }
+                }
+            }
+            Scenario(origin, steps) => {
+                qualify(self.pkg, &mut n.name);
+                if let Some(t) = origin {
+                    self.global(&mut t.module)
+                }
+                self.contract = true;
+                self.scenario(steps);
+                self.contract = false;
+            }
             Alias(t, ..) => {
                 qualify(self.pkg, &mut n.name);
                 self.ty(t)
