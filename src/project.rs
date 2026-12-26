@@ -80,6 +80,7 @@ fn manifest(d: &mut Document) -> Vec<(Token, String, Vec<Token>)> {
             d.report("E202", &name, "Некорректное имя пакета", None);
         }
         if version.s().trim().is_empty()
+            || version.s().split('.').any(|s| matches!(s, "x" | "X"))
             || version
                 .s()
                 .contains(['*', '^', '~', '<', '>', '|', ',', ' '])
@@ -96,7 +97,21 @@ fn manifest(d: &mut Document) -> Vec<(Token, String, Vec<Token>)> {
                 file.span().map_or(start, |s| s.start),
                 file.as_str().unwrap_or(""),
             );
-            if !(t.s().ends_with(".form") || t.s().ends_with(".md")) {
+            let path = Path::new(t.s());
+            if path.has_root()
+                || matches!(
+                    path.components().next(),
+                    Some(std::path::Component::Prefix(_))
+                )
+                || t.s().contains("://")
+            {
+                d.report(
+                    "E202",
+                    &t,
+                    "Путь должен быть локальным и относительным к манифесту",
+                    None,
+                );
+            } else if !(t.s().ends_with(".form") || t.s().ends_with(".md")) {
                 d.report("E202", &t, "Ожидался путь к файлу .form или Markdown", None);
             }
             paths.push(t);

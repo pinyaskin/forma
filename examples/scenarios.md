@@ -1,11 +1,11 @@
-# Сценарии для будущего интерпретатора
+# Account group behavior
 
-Эти примеры описывают ожидаемое поведение на данных. Текущий компилятор их не исполняет.
+The [account groups contract](account-groups.form.md) preserves the order of stored IDs that appear in a complete, successful account lookup.
 
-| Сохранённые ID в группе | Доступные ID из полного успешного ответа | Ожидаемый порядок | Число записей GET |
+| Stored IDs | Available IDs | Result | GET writes |
 | --- | --- | --- | --- |
-| [125,123,124] | [124,125] | [125,124] | 1 |
-| [125,123,124] | [124,123,125] | [125,123,124] | 0 |
-| [125,123,124] | [] | [] в сохранённой группе | 1 |
+| [125, 123, 124] | [124, 125] | [125, 124] | 1 |
+| [125, 123, 124] | [124, 123, 125] | [125, 123, 124] | 0 |
+| [125, 123, 124] | [] | [] | 1 |
 
-При корректном client_id и существующей строке POST с телом `[{"group":"A","accounts":["123"]}]` должен вернуть HTTP 400 без записи. Тело `[{"group":"A","accounts":[123,123]}]` проходит структурную проверку, сохраняет оба ID и даёт HTTP 204 без тела.
+For an existing client, POST rejects string IDs with status 400. A list of integer IDs may contain duplicates. A successful update returns 204.

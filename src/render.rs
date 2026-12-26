@@ -1,6 +1,7 @@
 use super::*;
 mod integrations;
 mod logical;
+mod sequence;
 mod services;
 fn escape(s: &str) -> String {
     let mut out = String::new();

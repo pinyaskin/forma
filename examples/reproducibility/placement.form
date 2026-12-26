@@ -1,0 +1,11 @@
+import bank.stock { Stock }
+
+service storefront {
+    owner checkout_team
+    implements Orders
+}
+
+service warehouse {
+    owner inventory_team
+    implements Stock
+}

@@ -239,6 +239,7 @@ impl<'a> Schema<'a> {
             return d.unknown(t, "тип");
         };
         d.index.bind(t, &n.name, owner);
+        d.index.type_uses.insert(t.clone());
         if self.resolving.contains(t.s()) {
             d.report("E102", t, format!("Цикл типов через {t}"), Some(&n.name));
             return Type::error();

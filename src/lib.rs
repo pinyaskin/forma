@@ -266,6 +266,7 @@ pub struct Index {
     pub assignments: Map<Token, String>,
     pub symbols: Map<Token, String>,
     pub uses: Map<Token, Token>,
+    pub type_uses: Set<Token>,
     references: Map<Token, Set<Token>>,
     pub consumers: Map<Token, Set<Token>>,
     pub conditions: Map<Token, Vec<Ref>>,
@@ -280,6 +281,8 @@ impl Index {
             }
             let entry = if self.imports.contains_key(at) {
                 ("Импорт", &at.pos)
+            } else if self.type_uses.contains(at) {
+                ("Использование типа", &at.pos)
             } else if self.transports.get(name).is_some_and(|b| b.at == *at) {
                 ("Транспорт", &at.pos)
             } else if self.implementations.get(name) == Some(at) {

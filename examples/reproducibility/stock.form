@@ -1,0 +1,12 @@
+enum Availability { available, unavailable }
+
+module Stock {
+    operation reserve {
+        input { id: string }
+        output { state: Availability }
+    }
+    operation release {
+        input { id: string }
+        output {}
+    }
+}

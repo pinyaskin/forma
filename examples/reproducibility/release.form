@@ -1,0 +1,10 @@
+import bank.orders { Orders }
+
+scenario resubmit for Stock.release {
+    let submitted = Orders.submit(:id)
+}
+
+contract Stock.reserve {
+    http POST "/reservations"
+    response 200
+}

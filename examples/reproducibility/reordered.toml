@@ -1,0 +1,9 @@
+[[packages]]
+name = "bank.stock"
+version = "1.0.0"
+files = ["release.form", "stock.form"]
+
+[[packages]]
+name = "bank.orders"
+version = "1.0.0"
+files = ["placement.form", "checkout.form.md", "orders.form"]

@@ -103,6 +103,12 @@ fn invalid_manifests() {
             "E102",
         ),
         (MANIFEST.replace("other.form", "./model.form"), "E102"),
+        (MANIFEST.replace("other.form", "/absolute.form"), "E202"),
+        (
+            MANIFEST.replace("other.form", "https://example.org/x.form"),
+            "E202",
+        ),
+        (MANIFEST.replace("1.0.0", "1.x"), "E202"),
         (MANIFEST.replace("1.0.0", "^1"), "E202"),
         ("[[packages]".into(), "E001"),
         ("".into(), "E001"),
@@ -174,7 +180,7 @@ fn cli_checks_files_and_prints_grouped_refs() {
     assert!(out.status.success());
     assert_eq!(
         String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
-        "Импорт  examples/packages/client/preview.form.md:4:21\nИспользование  examples/packages/client/preview.form.md:11:12\n"
+        "Импорт  examples/packages/client/preview.form.md:4:21\nИспользование типа  examples/packages/client/preview.form.md:11:12\n"
     );
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("forma.toml"), MANIFEST).unwrap();

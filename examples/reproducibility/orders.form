@@ -1,0 +1,6 @@
+module Orders {
+    operation submit {
+        input { id: string }
+        output {}
+    }
+}
