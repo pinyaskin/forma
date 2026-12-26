@@ -1,0 +1,26 @@
+module bank.journeys@2.0.0
+import bank.transfers@2.0.0 { payments, risk, core, Order, Decision, Status, Posting }
+
+export scenario own_transfer(order: Order) {
+    customer -> payments.submit(order)
+    payments -> risk.screen(order)
+    risk -> payments.assessed(order.id, decision)
+
+    when decision == manual_review {
+        forbid core.post(order) until assessed(order.id, approved)
+        expect payments.status(order.id) == pending while awaiting_final
+        risk -> payments.assessed(order.id, final_decision) as decision
+    }
+
+    match decision {
+        approved => {
+            payments -> core.post(order) as result
+            expect payments.status(order.id) eventually
+                == (if result == booked then completed else rejected)
+        }
+        rejected => {
+            forbid core.post(order)
+            expect payments.status(order.id) eventually == rejected
+        }
+    }
+}

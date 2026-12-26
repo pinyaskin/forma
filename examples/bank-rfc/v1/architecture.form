@@ -1,0 +1,37 @@
+module bank.transfers@1.0.0
+
+export type TransferId = uuid
+export type AccountId = uuid
+export type CustomerId = uuid
+export type Kopecks = long { value > 0 }
+export entity Order {
+    id: TransferId
+    customer: CustomerId
+    source: AccountId
+    destination: AccountId
+    amount: Kopecks
+}
+
+export enum Status { pending, completed, rejected }
+export enum Decision { approved, rejected }
+export enum Posting { booked, declined }
+
+export interface Transfers {
+    operation submit(order: Order) -> Status
+    operation status(id: TransferId) -> Status
+}
+
+export interface Antifraud {
+    command screen(order: Order)
+    event assessed(id: TransferId, decision: Decision)
+    guarantee one_final_decision per id
+}
+
+export interface Ledger {
+    operation post(order: Order) -> Posting
+    guarantee idempotent post by order.id
+}
+
+export service risk provides Antifraud
+export service core provides Ledger
+export service payments provides Transfers requires risk, core

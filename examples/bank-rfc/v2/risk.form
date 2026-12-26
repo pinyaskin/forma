@@ -1,0 +1,35 @@
+module security.scoring@2.0.0
+import bank.transfers@2.0.0 { risk, Order, Decision }
+
+service scoring implements risk {
+    // Внутренняя модель риска выдаёт целое число от 0 до 100.
+    private rule classify(score: int) -> Decision {
+        when :score >= 90 { return rejected }
+        when :score >= 70 { return manual_review }
+        return approved
+    }
+
+    on screen(order: Order) once by order.id {
+        let decision = classify(model.score(:order))
+        when :decision == manual_review {
+            open_case(:order.id, expires = now + 24h)
+        }
+        enqueue assessed(:order.id, :decision)
+    }
+
+    private enum Verdict { approve, deny }
+
+    on reviewer.verdict(id: uuid, verdict: Verdict) atomic by id {
+        when not case_open(:id) { ignore }
+        let decision = if now < deadline(:id) and :verdict == approve
+                       then approved else rejected
+        close_case(:id)
+        enqueue assessed(:id, :decision)
+    }
+
+    on case_expired(id: uuid) atomic by id {
+        when not case_open(:id) or now < deadline(:id) { ignore }
+        close_case(:id)
+        enqueue assessed(:id, rejected)
+    }
+}

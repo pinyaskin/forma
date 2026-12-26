@@ -1,27 +1,26 @@
 # Forma 0.1
 
-Локальный компилятор требований на Kotlin/JVM. Читает UTF-8 Markdown с блоками `forma` или чистый исходник `.form`, проверяет схемы и правила, находит зависимости и собирает русскоязычный Markdown. Описание языка см. в [FORMA_SPEC.md](FORMA_SPEC.md).
+Локальный компилятор требований на Rust. Читает UTF-8 Markdown с блоками `forma` или чистый исходник `.form`, проверяет схемы и правила, находит зависимости и собирает русскоязычный Markdown. Описание языка см. в [FORMA_SPEC.md](FORMA_SPEC.md).
 
 ## Сборка и CI
 
-Нужен JDK 21 в PATH или JAVA_HOME. Gradle Wrapper 8.14 входит в проект. Первая сборка загружает Gradle и зависимости с Gradle Plugin Portal и Maven Central. После заполнения кеша можно добавить `--offline`. Установленный CLI работает без сети, Gradle, БД и внешних сервисов.
+Установите стабильный Rust с Cargo через [rustup](https://rustup.rs/). Первой сборке нужен доступ к crates.io. Версии зависимостей зафиксированы в Cargo.lock. После загрузки зависимостей можно добавить флаг `--offline`. Готовый CLI работает локально без сети и БД.
 
-В PowerShell из корня проекта выполните
+Из корня проекта выполните
+
+```sh
+cargo test --locked
+cargo build --release --locked
+```
+
+В PowerShell запустите
 
 ```powershell
-.\gradlew.bat clean check installDist
-$forma = '.\build\install\forma\bin\forma.bat'
+$forma = '.\target\release\forma.exe'
 & $forma check examples/income.form.md --json
 ```
 
-В Linux и macOS эквивалентная команда для CI и запуска выглядит так
-
-```sh
-sh gradlew clean check installDist
-build/install/forma/bin/forma check examples/income.form.md --json
-```
-
-Отдельно тесты запускает задача `test`. Отчёт Gradle появится в `build/reports/tests/test/index.html`. Для переноса CLI скопируйте весь каталог `build/install/forma`, включая `lib`. На целевой машине нужна Java 21.
+В Linux и macOS используйте `./target/release/forma check examples/income.form.md --json`. Во всех системах команду можно вызвать и через `cargo run --locked -- check examples/income.form.md --json`.
 
 ## Демонстрация изменений
 
@@ -34,7 +33,7 @@ build/install/forma/bin/forma check examples/income.form.md --json
 & $forma diff examples/income.form.md examples/income-edited.form.md
 & $forma diff examples/income-edited.form.md examples/income-fixed.form.md
 & $forma check examples/income-fixed.form.md --strict
-& $forma render examples/income-fixed.form.md -o build/income-fixed.md
+& $forma render examples/income-fixed.form.md -o target/income-fixed.md
 ```
 
 W210 указывает на 309 во втором блоке (19:55) и на ограничение первого блока (11:36). Значение 230 остаётся достижимым. Первый diff выводит
@@ -51,7 +50,7 @@ W210 указывает на 309 во втором блоке (19:55) и на о
 ```powershell
 & $forma check examples/account-groups.form.md
 & $forma refs examples/account-groups.form.md fetch_groups.client_id
-& $forma render examples/account-groups.form.md -o build/account-groups.md
+& $forma render examples/account-groups.form.md -o target/account-groups.md
 ```
 
 GET читает группы и записывает их только при непустом `closed` (W301). POST заменяет всё значение. Возможна потеря изменения (W302). Например, GET прочитал [123,124,125], POST сохранил [124,123], затем GET удалил 125 из прежнего списка и записал [123,124]. Анализ показывает пересечение по полю и порядок операций внутри контракта. Реальная гонка зависит от реализации. Выбор версии строки, CAS или блокировки, допустимость записи на GET и измерение частоты очисток остаются для ADR.
@@ -67,21 +66,26 @@ GET читает группы и записывает их только при �
 | `refs файл имя` | Позиции связанных использований. Для локальных значений укажите `контракт.имя` |
 | `diff старый новый` | Изменения определений, влияние на потребителей и отдельная отметка об изменении прозы |
 
-Код 0 означает успех, включая найденные различия. Код 1 означает ошибки языка либо предупреждения при `check --strict`. Код 2 означает ошибку аргументов или файловой системы. Эталонные тексты хранятся в [src/test/resources](src/test/resources).
+Код 0 означает успех, включая найденные различия. Код 1 означает ошибки языка либо предупреждения при `check --strict`. Код 2 означает ошибку аргументов или файловой системы. Эталонные тексты хранятся в [tests/resources](tests/resources).
 
 ## Ядро и границы проверки
 
 Библиотечный API в пакете `forma` доступен независимо от CLI.
 
-```kotlin
-val doc = forma.compile("income.form.md", source)
-if (doc.valid) {
-    val markdown = doc.render() // import forma.render
-    val positions = doc.index.refs("eligible")
+```rust
+let source = std::fs::read_to_string("examples/income.form.md").unwrap();
+let doc = forma::compile("income.form.md", &source);
+if doc.valid() {
+    let markdown = doc.render().unwrap();
+    let positions = doc.index.refs("eligible");
+    println!("{markdown}");
+    for pos in positions {
+        println!("{pos}");
+    }
 }
 ```
 
-Обработка Markdown использует CommonMark, позиции считаются по исходным строкам. `Parser.kt` строит дерево, `Types.kt` разрешает схемы, `Analyzer.kt` проверяет выражения и области, `Index.kt` хранит связи, `Rules.kt` проверяет ограничения и записи. `Render.kt` и `Diff.kt` работают с тем же деревом. `Main.kt` отвечает за ввод и вывод.
+Модуль `parser` извлекает блоки CommonMark через pulldown-cmark и строит синтаксическое дерево. Позиции считаются по исходным строкам и символам Unicode. Модуль `analyze` разрешает типы и области видимости, заполняет индекс связей и проверяет правила фильтрации и записи. Модули `render` и `diff` работают с тем же деревом. За команды и файловый ввод-вывод отвечает `src/main.rs`.
 
 - Единица компиляции — один документ. Активны только верхнеуровневые ограждения с тегом `forma`. Синтаксический разбор останавливается на первой ошибке каждого блока. При повреждённом синтаксисе семантический анализ документа пропускается.
 - Анализ фильтров отслеживает конечные множества по полям. Сравнение со ссылкой не создаёт нового ограничения. После локального удаления анализ консервативно сбрасывает факты в текущем контракте.

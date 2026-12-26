@@ -1,0 +1,18 @@
+module accounting.books@1.0.0
+import bank.transfers@1.0.0 { core, Order, Posting }
+
+service books implements core {
+    operation post(order: Order) -> Posting {
+        // Запоминаем и отказы. Другой payload с тем же id — ошибка протокола.
+        atomic once by order.id compare order {
+            when :order.source == :order.destination { return declined }
+            when not owns_both(:order.customer, :order.source, :order.destination) {
+                return declined
+            }
+            when not can_debit(:order.source, :order.amount) { return declined }
+            debit(:order.source, :order.amount)
+            credit(:order.destination, :order.amount)
+            return booked
+        }
+    }
+}

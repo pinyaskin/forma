@@ -1,0 +1,48 @@
+module retail.payments@1.0.0
+import bank.transfers@1.0.0 { payments, risk, core, Order, TransferId, Status, Decision }
+
+service orchestrator implements payments {
+    private enum Phase { screening, posting, completed, rejected }
+
+    operation submit(order: Order) -> Status {
+        atomic once by order.id compare order {
+            save(:order, phase = screening)
+            enqueue risk.screen(:order)
+            return pending
+        }
+    }
+
+    operation status(id: TransferId) -> Status {
+        match load(:id).phase {
+            screening, posting => return pending
+            completed => return completed
+            rejected => return rejected
+        }
+    }
+
+    on risk.assessed(id: TransferId, decision: Decision) atomic by id {
+        let transfer = load(:id)
+        when :transfer.phase != screening { ignore }
+        match :decision {
+            rejected => set_phase(:id, rejected)
+            approved => {
+                set_phase(:id, posting)
+                enqueue execute(:id)
+            }
+        }
+    }
+
+    worker execute(id: TransferId) {
+        let transfer = load(:id)
+        when :transfer.phase != posting { ignore }
+        let result = core.post(:transfer.order)
+            on unknown retry same request
+        atomic by id {
+            when load(:id).phase != posting { ignore }
+            match :result {
+                booked => set_phase(:id, completed)
+                declined => set_phase(:id, rejected)
+            }
+        }
+    }
+}

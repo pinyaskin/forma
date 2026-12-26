@@ -1,0 +1,244 @@
+//! Forma compiler and dependency index.
+mod analyze;
+mod diff;
+mod parser;
+mod render;
+pub use diff::diff;
+pub use parser::compile;
+use serde::Serialize;
+use std::collections::{BTreeMap as Map, BTreeSet as Set};
+use std::fmt::{self, Display};
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pos {
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+}
+impl Display for Pos {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}:{}:{}", self.file, self.line, self.column)
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub severity: &'static str,
+    pub message: String,
+    #[serde(flatten)]
+    pub pos: Pos,
+    pub related: Vec<Pos>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Token {
+    pub pos: Pos,
+    pub text: String,
+}
+impl Display for Token {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+impl Token {
+    fn s(&self) -> &str {
+        &self.text
+    }
+    fn decoded(&self) -> String {
+        serde_json::from_str(self.s()).unwrap_or_else(|_| self.text.clone())
+    }
+    fn canonical(&self) -> String {
+        let s = self.s();
+        if s.starts_with('"') {
+            return serde_json::to_string(&self.decoded()).unwrap();
+        }
+        if matches!(s, "true" | "false") {
+            return s.into();
+        }
+        let unsigned = s.trim_start_matches('-');
+        let (int, frac) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+        let mut v = int.trim_start_matches('0').to_owned();
+        if v.is_empty() {
+            v.push('0')
+        }
+        let frac = frac.trim_end_matches('0');
+        if !frac.is_empty() {
+            v.push('.');
+            v.push_str(frac)
+        }
+        if v != "0" && s.starts_with('-') {
+            v.insert(0, '-')
+        }
+        v
+    }
+}
+// Semantic comparison ignores positions and JSON escape spelling.
+impl Serialize for Token {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if self.s().starts_with('"') {
+            s.serialize_str(&self.canonical())
+        } else {
+            s.serialize_str(self.s())
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Field {
+    pub name: Token,
+    pub ty: Token,
+    pub depth: usize,
+    pub title: Option<Token>,
+    pub principal: bool,
+    pub pk: bool,
+    pub storage: Option<Token>,
+    pub width: Option<Token>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Ref {
+    pub root: Token,
+    pub path: Vec<Token>,
+}
+impl Display for Ref {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, ":{}", self.root)?;
+        for t in &self.path {
+            write!(f, ".{t}")?
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Access {
+    pub table: Token,
+    pub column: Token,
+    pub key: Token,
+    pub by: Ref,
+}
+#[derive(Clone, Debug, Serialize)]
+pub enum Expr {
+    Value(Ref, Option<Token>, Option<Ref>),
+    Filter(Ref, Token, Token, Vec<Token>, Option<Ref>),
+    Call(Token, Vec<Ref>, Vec<Token>),
+    Select(Access),
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Node {
+    pub name: Token,
+    pub kind: Kind,
+}
+#[derive(Clone, Debug, Serialize)]
+pub enum Kind {
+    Alias(Token, usize, Option<Token>),
+    Entity(Vec<Field>),
+    Input(Vec<Field>),
+    Table(Vec<Field>),
+    Resource(Token, Vec<Node>),
+    Endpoint(Token, Token, Vec<Field>, Vec<Field>),
+    Contract(Token, Token, Vec<Field>, Vec<Node>),
+    Let(Box<Expr>),
+    Update(Box<Access>, Ref),
+    Loop(Ref, Vec<Node>),
+    Remove(Ref, Ref),
+    Branch(Option<Ref>, Vec<Node>),
+    Response(Token, Option<Ref>),
+}
+use Kind::*;
+#[derive(Default, Debug)]
+pub struct Index {
+    pub symbols: Map<Token, String>,
+    pub uses: Map<Token, Token>,
+    pub consumers: Map<Token, Set<Token>>,
+    pub conditions: Map<Token, Vec<Ref>>,
+}
+impl Index {
+    fn connect(&mut self, target: &Token, owner: &Token) {
+        if target != owner {
+            self.consumers
+                .entry(target.clone())
+                .or_default()
+                .insert(owner.clone());
+        }
+    }
+    fn bind(&mut self, at: &Token, target: &Token, owner: &Token) {
+        self.uses.insert(at.clone(), target.clone());
+        self.connect(target, owner)
+    }
+    pub fn refs(&self, name: &str) -> Vec<&Pos> {
+        self.uses
+            .iter()
+            .filter(|(_, t)| self.symbols.get(t).is_some_and(|s| s == name))
+            .map(|(t, _)| &t.pos)
+            .collect()
+    }
+    pub fn affected(&self, start: &Set<Token>) -> Set<Token> {
+        let mut queue: Vec<_> = start.iter().collect();
+        let mut seen = start.clone();
+        while let Some(t) = queue.pop() {
+            for n in self.consumers.get(t).into_iter().flatten() {
+                if seen.insert(n.clone()) {
+                    queue.push(n)
+                }
+            }
+        }
+        seen.retain(|t| !start.contains(t));
+        seen
+    }
+}
+#[derive(Debug)]
+pub struct Block {
+    pub start: usize,
+    pub end: usize,
+    pub nodes: Vec<Node>,
+}
+#[derive(Default, Debug)]
+pub struct Document {
+    pub file: String,
+    pub source: String,
+    pub blocks: Vec<Block>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub index: Index,
+    pub limits: Map<String, i32>,
+    pub types: Map<Token, Type>,
+}
+impl Document {
+    pub fn valid(&self) -> bool {
+        self.diagnostics.iter().all(|d| d.severity != "error")
+    }
+    pub fn nodes(&self) -> impl Iterator<Item = &Node> {
+        self.blocks.iter().flat_map(|b| &b.nodes)
+    }
+    fn report(
+        &mut self,
+        code: &'static str,
+        t: &Token,
+        message: impl Into<String>,
+        related: Option<&Token>,
+    ) {
+        self.diagnostics.push(Diagnostic {
+            code,
+            severity: if code.starts_with('E') {
+                "error"
+            } else {
+                "warning"
+            },
+            message: message.into(),
+            pos: t.pos.clone(),
+            related: related.iter().map(|t| t.pos.clone()).collect(),
+        })
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Type {
+    pub base: String,
+    pub depth: usize,
+}
+impl Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            f,
+            "{}{}{}",
+            "list[".repeat(self.depth),
+            self.base,
+            "]".repeat(self.depth)
+        )
+    }
+}

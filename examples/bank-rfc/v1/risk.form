@@ -1,0 +1,15 @@
+module security.scoring@1.0.0
+import bank.transfers@1.0.0 { risk, Order, Decision }
+
+service scoring implements risk {
+    // Внутренняя модель риска выдаёт целое число от 0 до 100.
+    private rule classify(score: int) -> Decision {
+        when :score >= 90 { return rejected }
+        return approved
+    }
+
+    on screen(order: Order) once by order.id {
+        let decision = classify(model.score(:order))
+        enqueue assessed(:order.id, :decision)
+    }
+}

@@ -1,5 +1,3 @@
-.gradle/
-.kotlin/
-build/
+/target/
 .idea/
 *.iml
