@@ -1,6 +1,7 @@
 //! Forma compiler and dependency index.
 mod analyze;
 mod diff;
+mod example;
 mod parser;
 mod render;
 pub use diff::diff;
@@ -87,7 +88,10 @@ pub struct Field {
     pub ty: Token,
     pub depth: usize,
     pub title: Option<Token>,
-    pub principal: bool,
+    pub optional: bool,
+    pub json: Option<Token>,
+    pub sources: Vec<Token>,
+    pub default: Option<Token>,
     pub pk: bool,
     pub storage: Option<Token>,
     pub width: Option<Token>,
@@ -114,7 +118,17 @@ pub struct Access {
     pub by: Ref,
 }
 #[derive(Clone, Debug, Serialize)]
+pub struct Assignment {
+    pub name: Token,
+    pub value: Expr,
+    pub condition: Option<Expr>,
+}
+#[derive(Clone, Debug, Serialize)]
 pub enum Expr {
+    Literal(Token),
+    Array(Vec<Expr>),
+    Object(Option<Token>, Vec<Assignment>),
+    Function(Token, Vec<Expr>, Vec<Token>),
     Value(Ref, Option<Token>, Option<Ref>),
     Filter(Ref, Token, Token, Vec<Token>, Option<Ref>),
     Call(Token, Vec<Ref>, Vec<Token>),
@@ -139,13 +153,18 @@ pub enum Kind {
     Loop(Ref, Vec<Node>),
     Remove(Ref, Ref),
     Branch(Option<Ref>, Vec<Node>),
-    Response(Token, Option<Ref>),
+    Response(Token, Option<Box<Expr>>, Option<Box<Expr>>),
+    Add(Ref, Box<Expr>),
+    Json(Box<Expr>),
+    When(Box<Expr>, Vec<Node>),
 }
 use Kind::*;
 #[derive(Default, Debug)]
 pub struct Index {
+    pub assignments: Map<Token, String>,
     pub symbols: Map<Token, String>,
     pub uses: Map<Token, Token>,
+    references: Map<Token, Set<Token>>,
     pub consumers: Map<Token, Set<Token>>,
     pub conditions: Map<Token, Vec<Ref>>,
 }
@@ -160,6 +179,10 @@ impl Index {
     }
     fn bind(&mut self, at: &Token, target: &Token, owner: &Token) {
         self.uses.insert(at.clone(), target.clone());
+        self.references
+            .entry(target.clone())
+            .or_default()
+            .insert(owner.clone());
         self.connect(target, owner)
     }
     pub fn refs(&self, name: &str) -> Vec<&Pos> {
@@ -170,10 +193,13 @@ impl Index {
             .collect()
     }
     pub fn affected(&self, start: &Set<Token>) -> Set<Token> {
+        Self::reachable(&self.consumers, start)
+    }
+    fn reachable(edges: &Map<Token, Set<Token>>, start: &Set<Token>) -> Set<Token> {
         let mut queue: Vec<_> = start.iter().collect();
         let mut seen = start.clone();
         while let Some(t) = queue.pop() {
-            for n in self.consumers.get(t).into_iter().flatten() {
+            for n in edges.get(t).into_iter().flatten() {
                 if seen.insert(n.clone()) {
                     queue.push(n)
                 }
@@ -196,6 +222,8 @@ pub struct Document {
     pub blocks: Vec<Block>,
     pub diagnostics: Vec<Diagnostic>,
     pub index: Index,
+    pub examples: Map<Token, String>,
+    pub wire_names: Map<Token, String>,
     pub limits: Map<String, i32>,
     pub types: Map<Token, Type>,
 }
@@ -241,4 +269,18 @@ impl Display for Type {
             "]".repeat(self.depth)
         )
     }
+}
+
+fn arity(name: &str) -> Option<usize> {
+    Some(match name {
+        "missing" | "is_null" | "present" | "empty" | "one" | "first" | "last" | "date"
+        | "datetime" | "has_zone" | "calendar_date" | "attempt" | "not" | "distinct" => 1,
+        "eq" | "lt" | "and" | "or" | "contains" | "all_in" | "coalesce" | "concat" | "group_by"
+        | "truncate" | "money" | "with_zone" => 2,
+        "choose" | "sort_by" => 3,
+        _ => return None,
+    })
+}
+fn builtin(name: &str) -> bool {
+    arity(name).is_some()
 }

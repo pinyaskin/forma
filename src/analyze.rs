@@ -1,5 +1,6 @@
 use super::*;
 mod rules;
+mod values;
 use rules::*;
 
 impl Type {
@@ -55,7 +56,10 @@ impl Document {
     }
 }
 fn primitive(s: &str) -> bool {
-    matches!(s, "long" | "decimal" | "bool" | "string")
+    matches!(
+        s,
+        "long" | "decimal" | "bool" | "string" | "date" | "datetime"
+    )
 }
 #[derive(Default)]
 struct Schema<'a> {
@@ -70,7 +74,7 @@ impl<'a> Schema<'a> {
     fn prepare(&mut self, d: &mut Document, nodes: &[&'a Node]) {
         let mut names = Map::new();
         for &n in nodes {
-            if matches!(n.kind, Let(_)) {
+            if matches!(n.kind, Let(_) | Loop(..) | Add(..) | Json(..)) {
                 continue;
             }
             let t = &n.name;
@@ -208,8 +212,21 @@ impl<'a> Schema<'a> {
     }
     fn fields(&mut self, d: &mut Document, owner: &Token, fs: &[Field], prefix: &str) {
         let mut seen = Map::new();
+        let mut wire = Map::new();
         for f in fs {
             let t = &f.name;
+            if let Some(j) = &f.json {
+                d.wire_names.insert(t.clone(), j.decoded());
+            }
+            let key = f
+                .json
+                .as_ref()
+                .map_or_else(|| t.text.clone(), Token::decoded);
+            if let Some(old) = wire.insert(key, t)
+                && old.text != t.text
+            {
+                d.report("E102", t, "Повтор имени JSON", Some(old))
+            }
             d.unique(t, seen.get(t.s()).copied());
             seen.entry(t.s()).or_insert(t);
             d.index
@@ -217,6 +234,9 @@ impl<'a> Schema<'a> {
                 .insert(t.clone(), format!("{owner}.{prefix}{t}"));
             d.index.connect(t, owner);
             let ty = self.ty(d, t, &f.ty, f.depth);
+            if let Some(default) = &f.default {
+                self.literal(d, default, &ty)
+            }
             if let Some(w) = &f.width {
                 if ty.depth != 0 || self.base(&ty) != "string" {
                     d.mismatch(t, "string", &ty)
@@ -268,6 +288,7 @@ struct Scope<'a> {
     contract: Option<&'a Node>,
     names: Map<&'a str, (&'a Token, bool)>,
     guards: Vec<Ref>,
+    iterating: Set<String>,
     item: Option<&'a Token>,
 }
 struct Analyzer<'a, 'd> {
@@ -276,6 +297,7 @@ struct Analyzer<'a, 'd> {
     scope: Scope<'a>,
     facts: Map<Token, Facts>,
     writes: Writes,
+    shapes: Map<String, Vec<Token>>,
 }
 pub(super) fn run(d: &mut Document) {
     let blocks = std::mem::take(&mut d.blocks);
@@ -288,11 +310,12 @@ pub(super) fn run(d: &mut Document) {
         scope: Scope::default(),
         facts: Map::new(),
         writes: Writes::default(),
+        shapes: Map::new(),
     };
     for n in nodes {
         match &n.kind {
             Input(fs) => a.inputs(fs),
-            Let(_) => a.step(n),
+            Let(_) | Loop(..) | Add(..) | Json(..) => a.step(n),
             Contract(_, _, fs, steps) => {
                 let outer = std::mem::take(&mut a.scope);
                 let facts = std::mem::take(&mut a.facts);
@@ -306,6 +329,14 @@ pub(super) fn run(d: &mut Document) {
             }
             _ => (),
         }
+    }
+    if d.valid()
+        && blocks
+            .iter()
+            .flat_map(|b| &b.nodes)
+            .any(|n| matches!(n.kind, Json(_)))
+    {
+        example::run(d, &blocks)
     }
     d.blocks = blocks;
 }
@@ -345,6 +376,12 @@ impl<'a> Analyzer<'a, '_> {
                 && (!flatten || g.1.iter().any(|f| f.name.s() == "flatten"))
             {
                 ty = self.field(o, g, t).list(ty.depth)
+            } else if let Some(fields) = self.shapes.get(&ty.base) {
+                let Some(field) = fields.iter().find(|f| f.text == t.text) else {
+                    return self.d.unknown(t, "поле объекта");
+                };
+                self.d.index.bind(t, field, o);
+                ty = self.d.types[field].clone().list(ty.depth);
             } else if flatten {
                 self.d.mismatch(t, "list[list[T]]", ty);
                 return Type::error();
@@ -388,7 +425,11 @@ impl<'a> Analyzer<'a, '_> {
         col
     }
     fn collection(&mut self, t: &Token, ty: &Type, entity: bool) -> bool {
-        if entity && (ty.depth != 1 || !self.schema.entities.contains_key(&ty.base)) {
+        if entity
+            && (ty.depth != 1
+                || !self.schema.entities.contains_key(&ty.base)
+                    && !self.shapes.contains_key(&ty.base))
+        {
             self.d.mismatch(t, "list[сущность]", ty);
             false
         } else if ty.depth == 0 {
@@ -408,6 +449,9 @@ impl<'a> Analyzer<'a, '_> {
     }
     fn expr(&mut self, o: &Token, e: &Expr) -> Type {
         match e {
+            Expr::Literal(_) | Expr::Object(..) | Expr::Function(..) | Expr::Array(_) => {
+                self.value(o, e, None)
+            }
             Expr::Select(a) => self.access(o, a, None),
             Expr::Call(t, args, path) => {
                 let types: Vec<_> = args.iter().map(|r| self.reference(o, r)).collect();
@@ -432,9 +476,12 @@ impl<'a> Analyzer<'a, '_> {
                 let ty = self.reference(o, r);
                 let rhs = other.as_ref().map(|v| (v, self.reference(o, v)));
                 if self.collection(&r.root, &ty, true) {
-                    let expected = self.field(o, self.schema.entities[&ty.base], f);
+                    let expected = self.project(o, ty.clone().item(), std::slice::from_ref(f));
                     if let Some((v, got)) = rhs {
-                        self.d.mismatch(&v.root, &expected, got)
+                        let required = expected.clone().list(usize::from(op.s() == "in"));
+                        if !self.compatible(&required, &got) {
+                            self.d.mismatch(&v.root, &required, got)
+                        }
                     }
                     for v in values {
                         self.schema.literal(self.d, v, &expected)
@@ -488,23 +535,60 @@ impl<'a> Analyzer<'a, '_> {
                 self.d.index.connect(&t, o)
             }
         }
+        if self.scope.contract.is_none()
+            && matches!(
+                n.kind,
+                Update(..) | Remove(..) | Response(..) | Branch(None, ..)
+            )
+        {
+            self.d.report("E202", o, "Операция требует контракт", None);
+        }
         match &n.kind {
             Let(e) => {
+                if let Some(c) = self.scope.contract {
+                    self.d
+                        .index
+                        .symbols
+                        .insert(o.clone(), format!("{}.{o}", c.name));
+                }
                 let ty = self.expr(o, e);
                 self.d.types.insert(o.clone(), ty);
                 self.declare(o, true, false)
             }
+            Json(e) => {
+                self.expr(o, e);
+            }
+            Add(r, e) => self.append(o, r, e),
+            When(e, steps) => {
+                let ty = self.expr(o, e);
+                self.d.mismatch(o, "bool", ty);
+                let outer = self.scope.clone();
+                for step in steps {
+                    self.d.index.connect(o, &step.name);
+                    self.step(step)
+                }
+                self.scope = outer;
+            }
             Update(a, r) => {
                 self.access(o, a, Some(r));
             }
-            Response(t, body) => {
+            Response(t, body, headers) => {
+                if let Some(h) = headers {
+                    let ty = self.expr(o, h);
+                    if ty.depth != 0
+                        || !(self.shapes.contains_key(&ty.base)
+                            || self.schema.entities.contains_key(&ty.base))
+                    {
+                        self.d.mismatch(o, "объект заголовков", ty)
+                    }
+                }
                 let status = t.s().parse::<i32>().unwrap_or(0);
                 if !(100..=599).contains(&status) {
                     self.d
                         .report("E202", t, "HTTP-статус вне диапазона 100–599", None)
                 }
                 if let Some(r) = body {
-                    self.reference(o, r);
+                    self.expr(o, r);
                     if status == 204 {
                         self.d.report("E202", t, "Для 204 запрещено тело", None)
                     }
@@ -523,8 +607,9 @@ impl<'a> Analyzer<'a, '_> {
                     Loop(r, _) | Branch(Some(r), _) => {
                         let is_loop = matches!(n.kind, Loop(..));
                         let ty = self.reference(o, r);
-                        self.collection(&r.root, &ty, is_loop);
+                        self.collection(&r.root, &ty, false);
                         if is_loop {
+                            self.scope.iterating.insert(r.root.text.clone());
                             self.d.types.insert(o.clone(), ty.item());
                             self.declare(o, false, false);
                             self.scope.item = if r.path.is_empty()
@@ -540,6 +625,7 @@ impl<'a> Analyzer<'a, '_> {
                     _ => unreachable!(),
                 }
                 for step in steps {
+                    self.d.index.connect(o, &step.name);
                     self.step(step)
                 }
                 self.scope = outer;

@@ -4,7 +4,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#""(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|//.*|!=|<=|@title|[A-Za-z_][A-Za-z_0-9]*|-?[0-9]+(?:\.[0-9]+)?|."#).unwrap()
+    Regex::new(r#""(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|//.*|!=|<=|@title|@json|[A-Za-z_][A-Za-z_0-9]*|-?[0-9]+(?:\.[0-9]+)?|."#).unwrap()
 });
 static NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r\n?|\n").unwrap());
 
@@ -189,7 +189,7 @@ impl Syntax {
         }
     }
     fn literal(&mut self) -> Parsed<Token> {
-        if self.number() || matches!(self.s(), "true" | "false") {
+        if self.number() || matches!(self.s(), "true" | "false" | "null") {
             Ok(self.take())
         } else {
             self.string()
@@ -236,6 +236,13 @@ impl Syntax {
         } else {
             None
         };
+        let json = if mode != "table" && self.eat("@json") {
+            let t = self.string()?;
+            self.lines();
+            Some(t)
+        } else {
+            None
+        };
         let name = self.id()?;
         let pk = mode == "table" && self.eat("primary");
         if pk {
@@ -256,16 +263,34 @@ impl Syntax {
         };
         self.want(":")?;
         let (ty, depth) = self.ty()?;
-        let principal = mode == "input" && self.eat("from");
-        if principal {
-            self.want("principal")?;
+        let optional = mode != "table" && self.eat("?");
+        let mut sources = vec![];
+        if mode == "input" && self.eat("from") {
+            loop {
+                sources.push(self.want("principal|header|cookie|query|path|body")?);
+                if self.s().starts_with('"') {
+                    sources.push(self.string()?);
+                }
+                if self.s() != "or" {
+                    break;
+                }
+                sources.push(self.take());
+            }
         }
+        let default = if mode == "input" && self.eat("default") {
+            Some(self.literal()?)
+        } else {
+            None
+        };
         Ok(Field {
             name,
             ty,
             depth,
             title,
-            principal,
+            optional,
+            json,
+            sources,
+            default,
             pk,
             storage,
             width,
@@ -371,8 +396,22 @@ impl Syntax {
                         kind: Contract(verb, path, input, steps),
                     }
                 }
-                "let" => self.step()?,
-                "response" | "update" | "remove" | "for" | "when" | "http" => {
+                "let" | "for" | "add" => self.step()?,
+                s if matches!(s, "{" | ":" | "[")
+                    || (self.tokens[self.i + 1].s() == "{"
+                        && !matches!(s, "when" | "response" | "update" | "remove" | "http")) =>
+                {
+                    let e = self.expr()?;
+                    self.want(".")?;
+                    let name = self.want("to_json")?;
+                    self.want("(")?;
+                    self.want(")")?;
+                    Node {
+                        name,
+                        kind: Json(Box::new(e)),
+                    }
+                }
+                "response" | "update" | "remove" | "when" | "http" => {
                     return Err((
                         "E202",
                         format!("Операция {} допустима только внутри контракта", self.s()),
@@ -387,19 +426,35 @@ impl Syntax {
     fn response(&mut self) -> Parsed<Node> {
         let name = self.want("response")?;
         let status = self.int()?;
+        let mut headers = None;
         let body = if self.s() == "{" {
             self.open()?;
-            self.want("body")?;
-            self.want("=")?;
-            let r = self.reference()?;
+            let mut r = None;
+            loop {
+                let k = self.want("body|headers")?;
+                self.want("=")?;
+                let slot = if k.s() == "headers" {
+                    &mut headers
+                } else {
+                    &mut r
+                };
+                if slot.is_some() {
+                    return self.fail("одно объявление поля ответа");
+                }
+                *slot = Some(Box::new(self.expr()?));
+                self.lines();
+                if self.s() == "}" {
+                    break;
+                }
+            }
             self.close()?;
-            Some(r)
+            r
         } else {
             None
         };
         Ok(Node {
             name,
-            kind: Response(status, body),
+            kind: Response(status, body, headers),
         })
     }
     fn step(&mut self) -> Parsed<Node> {
@@ -409,12 +464,22 @@ impl Syntax {
                 "Ответ допустим в конце контракта или в when invalid input".into(),
             ));
         }
-        let mut name = self.want("let|when|for|remove|update")?;
+        let mut name = self.want("let|when|for|remove|update|add")?;
         let kind = match name.s() {
             "let" => {
                 name = self.id()?;
                 self.want("=")?;
                 Let(Box::new(self.expr()?))
+            }
+            "add" => {
+                self.want("to")?;
+                let r = self.reference()?;
+                let ty = if self.s() == "{" {
+                    None
+                } else {
+                    Some(self.id()?)
+                };
+                Add(r, Box::new(self.object(ty)?))
             }
             "when" if self.eat("invalid") => {
                 self.want("input")?;
@@ -424,11 +489,26 @@ impl Syntax {
                 Branch(None, vec![r])
             }
             "when" => {
-                let r = self.reference()?;
-                self.want("is")?;
-                self.want("not")?;
-                self.want("empty")?;
-                Branch(Some(r), self.block(Self::step)?)
+                let e = self.expr()?;
+                if self.eat("is") {
+                    let Expr::Value(r, None, None) = e else {
+                        return self.fail("ссылка на список");
+                    };
+                    self.want("not")?;
+                    self.want("empty")?;
+                    Branch(Some(r), self.block(Self::step)?)
+                } else {
+                    When(
+                        Box::new(e),
+                        self.block(|p| {
+                            if p.s() == "response" {
+                                p.response()
+                            } else {
+                                p.step()
+                            }
+                        })?,
+                    )
+                }
             }
             "for" => {
                 self.want("each")?;
@@ -465,7 +545,11 @@ impl Syntax {
     }
     fn path(&mut self) -> Parsed<Vec<Token>> {
         let mut path = vec![];
-        while self.eat(".") {
+        while self.s() == "."
+            && !(self.tokens[self.i + 1].s() == "to_json"
+                && self.tokens.get(self.i + 2).is_some_and(|t| t.s() == "("))
+        {
+            self.take();
             path.push(self.id()?)
         }
         Ok(path)
@@ -477,8 +561,59 @@ impl Syntax {
             path: self.path()?,
         })
     }
+    fn object(&mut self, ty: Option<Token>) -> Parsed<Expr> {
+        self.open()?;
+        let mut fields = vec![];
+        while !self.eat("}") {
+            let name = self.id()?;
+            self.want("=")?;
+            let value = self.expr()?;
+            let condition = if self.eat("if") {
+                Some(self.expr()?)
+            } else {
+                None
+            };
+            fields.push(Assignment {
+                name,
+                value,
+                condition,
+            });
+            if self.eat(",") {
+                self.lines()
+            } else {
+                self.boundary()?
+            }
+        }
+        Ok(Expr::Object(ty, fields))
+    }
+    fn args(&mut self, end: &str) -> Parsed<Vec<Expr>> {
+        let mut args = vec![];
+        self.lines();
+        while !self.eat(end) {
+            args.push(self.expr()?);
+            self.lines();
+            if !self.eat(",") {
+                self.want(end)?;
+                break;
+            }
+            self.lines();
+        }
+        Ok(args)
+    }
     fn expr(&mut self) -> Parsed<Expr> {
         use Expr::*;
+        if self.eat("[") {
+            return Ok(Array(self.args("]")?));
+        }
+        if self.s() == "{" {
+            return self.object(None);
+        }
+        if self.number()
+            || self.s().starts_with('"')
+            || matches!(self.s(), "true" | "false" | "null")
+        {
+            return Ok(Literal(self.literal()?));
+        }
         if self.s() == ":" {
             let r = self.reference()?;
             if self.eat("where") {
@@ -486,7 +621,7 @@ impl Syntax {
                 let op = self.want("=|!=|in")?;
                 let mut values = vec![];
                 let mut other = None;
-                if op.s() == "in" {
+                if op.s() == "in" && self.s() != ":" {
                     self.want("[")?;
                     values.push(self.literal()?);
                     while self.eat(",") {
@@ -507,6 +642,9 @@ impl Syntax {
             });
         }
         let name = self.id()?;
+        if self.s() == "{" {
+            return self.object(Some(name));
+        }
         if self.s() != "(" {
             if name.s() == "sum" {
                 return Ok(Value(self.reference()?, Some(name), None));
@@ -519,14 +657,17 @@ impl Syntax {
             }
         }
         self.want("(")?;
-        let mut args = vec![];
-        if !self.eat(")") {
-            args.push(self.reference()?);
-            while self.eat(",") {
-                args.push(self.reference()?)
-            }
-            self.want(")")?;
+        let args = self.args(")")?;
+        let path = self.path()?;
+        if !builtin(name.s()) && args.iter().all(|e| matches!(e, Value(_, None, None))) {
+            return Ok(Call(
+                name,
+                args.into_iter()
+                    .filter_map(|e| if let Value(r, ..) = e { Some(r) } else { None })
+                    .collect(),
+                path,
+            ));
         }
-        Ok(Call(name, args, self.path()?))
+        Ok(Function(name, args, path))
     }
 }

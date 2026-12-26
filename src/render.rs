@@ -57,8 +57,10 @@ impl Document {
         Ok(result)
     }
     fn sequence(&self, nodes: &[Node]) -> String {
+        let example = nodes.iter().any(|n| matches!(n.kind, Json(_)));
         nodes
             .iter()
+            .filter(|n| !example || !matches!(n.kind, Let(_) | Loop(..) | Add(..)))
             .map(|n| self.node(n))
             .collect::<Vec<_>>()
             .join("\n\n")
@@ -67,8 +69,18 @@ impl Document {
         let rows = fs
             .iter()
             .map(|f| {
-                let source = if f.principal {
-                    "principal".into()
+                let source = if !f.sources.is_empty() {
+                    f.sources
+                        .iter()
+                        .map(|t| {
+                            if t.s() == "or" {
+                                "или".into()
+                            } else {
+                                escape(t.s())
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
                 } else if let Some(s) = &f.storage {
                     code(if let Some(w) = &f.width {
                         format!("{s}({w})")
@@ -79,6 +91,17 @@ impl Document {
                     default.into()
                 };
                 let mut limits = vec![];
+                if let Some(j) = &f.json {
+                    limits.push(format!("JSON {}", code(j)))
+                }
+                if let Some(v) = &f.default {
+                    limits.push(format!("по умолчанию {}", code(v)))
+                }
+                let required = if f.optional || f.default.is_some() {
+                    "нет"
+                } else {
+                    "да"
+                };
                 if f.pk {
                     limits.push("первичный ключ".into())
                 }
@@ -93,7 +116,7 @@ impl Document {
                     .as_ref()
                     .map_or_else(|| "—".into(), |t| escape(&t.decoded()));
                 format!(
-                    "{} | {} | да | {source} | {} | {title}",
+                    "{} | {} | {required} | {source} | {} | {title}",
                     code(&f.name),
                     code(Type::new(f.ty.s(), f.depth)),
                     limits.join(", ")
@@ -172,13 +195,23 @@ impl Document {
                 code(v),
                 a.predicate()
             ),
-            Response(t, body) => format!(
-                "Вернуть HTTP {t}{} и завершить обработку.",
+            Json(_) => format!("```json\n{}\n```", self.examples[&n.name]),
+            When(e, steps) => format!("Если {}, выполнить\n{}", code(e), self.steps(steps, true)),
+            Add(r, e) => format!("Добавить в {} строку {}.", code(r), code(e)),
+            Response(t, body, headers) => format!(
+                "Вернуть HTTP {t}{}{} и завершить обработку.",
                 body.as_ref()
                     .map(|r| format!(" с телом {}", code(r)))
+                    .unwrap_or_default(),
+                headers
+                    .as_ref()
+                    .map(|h| format!(" и заголовками {}", code(h)))
                     .unwrap_or_default()
             ),
             Let(e) => match e.as_ref() {
+                Expr::Object(..) | Expr::Function(..) | Expr::Literal(_) | Expr::Array(_) => {
+                    format!("{id} = {}.", code(e))
+                }
                 Expr::Value(r, None, _) => format!("{id} = {}.", code(r)),
                 Expr::Value(r, Some(_), None) => format!("{id} = сумма {}.", code(r)),
                 Expr::Value(r, Some(op), Some(rhs)) if op.s() == "except" => format!(
@@ -195,6 +228,7 @@ impl Document {
                         ToString::to_string,
                     );
                     let pred = match op.s() {
+                        "in" if other.is_some() => format!("∈ {v}"),
                         "in" => format!("∈ {{{v}}}"),
                         "!=" => format!("≠ {v}"),
                         _ => format!("= {v}"),
@@ -247,6 +281,69 @@ impl Document {
                     format!("Вызвать {} с {params}. Сохранить {out} в {id}.", http(v, p))
                 }
             },
+        }
+    }
+}
+
+impl Display for Expr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        use Expr::*;
+        fn join<T: Display>(v: &[T]) -> String {
+            v.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+        match self {
+            Literal(t) => write!(f, "{t}"),
+            Array(items) => write!(f, "[{}]", join(items)),
+            Object(ty, fields) => {
+                if let Some(t) = ty {
+                    write!(f, "{t} ")?
+                }
+                write!(f, "{{ ")?;
+                for (i, a) in fields.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?
+                    }
+                    write!(f, "{} = {}", a.name, a.value)?;
+                    if let Some(c) = &a.condition {
+                        write!(f, " if {c}")?
+                    }
+                }
+                write!(f, " }}")
+            }
+            Function(t, args, path) => write!(
+                f,
+                "{t}({}){}",
+                join(args),
+                path.iter().map(|p| format!(".{p}")).collect::<String>()
+            ),
+            Call(t, args, path) => write!(
+                f,
+                "{t}({}){}",
+                join(args),
+                path.iter().map(|p| format!(".{p}")).collect::<String>()
+            ),
+            Value(r, None, _) => write!(f, "{r}"),
+            Value(r, Some(op), None) => write!(f, "{op} {r}"),
+            Value(r, Some(op), Some(rhs)) => write!(f, "{r} {op} {rhs}"),
+            Filter(r, k, op, vs, v) => write!(
+                f,
+                "{r} where {k} {op} {}",
+                v.as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| if op.s() == "in" {
+                        format!("[{}]", join(vs))
+                    } else {
+                        join(vs)
+                    })
+            ),
+            Select(a) => write!(
+                f,
+                "select {} from {} where {} = {}",
+                a.column, a.table, a.key, a.by
+            ),
         }
     }
 }
