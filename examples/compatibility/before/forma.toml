@@ -1,0 +1,14 @@
+[[packages]]
+name = "bank.capabilities"
+version = "1.0.0"
+files = ["modules.form"]
+
+[[packages]]
+name = "bank.architecture"
+version = "1.0.0"
+files = ["journeys.form.md", "../../deployment/accounting.form", "../../contracts/http.form"]
+
+[[packages]]
+name = "bank.security"
+version = "1.0.0"
+files = ["../../contracts/check.form"]

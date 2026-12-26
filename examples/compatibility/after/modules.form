@@ -1,0 +1,28 @@
+type TransferId = string
+entity Order {
+    id: TransferId
+    amount: long
+}
+enum Decision { approved, rejected, manual_review }
+enum Posting { booked, declined }
+
+module Transfers {
+    operation create {
+        input { order: Order }
+        output {}
+    }
+}
+
+module Antifraud {
+    operation check {
+        input { order: Order }
+        output { decision: Decision }
+    }
+}
+
+module Ledger {
+    operation transfer {
+        input { order: Order }
+        output { result: Posting }
+    }
+}

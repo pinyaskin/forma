@@ -7,3 +7,8 @@
   Ревью response key header    не задано → transfer-id
   Потребитель    bank.capabilities.Transfers.create · examples/contracts/../logical/journeys.form.md:7:19
 Добавлено resource bank.architecture.payments_bus
+Совместимость со старыми потребителями
+  Транспорт · несовместимо    bank.capabilities.Antifraud.check · HTTP POST /checks → 200 → Kafka bank.architecture.payments_bus · fraud.requested → fraud.completed
+  Ревью    bank.capabilities.Antifraud.check · изменились гарантии транспорта
+  Контекст    bank.architecture.own_transfer · повторная типизация прошла без ошибок
+  Контекст    bank.capabilities.Transfers.create · bank.architecture.banking (core_team) → bank.capabilities.Antifraud.check · bank.architecture.security (risk_team) · examples/contracts/../logical/journeys.form.md:7:19

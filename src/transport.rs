@@ -28,7 +28,7 @@ pub struct Exchange {
     pub delivery: Token,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Binding {
     pub at: Token,
     pub protocol: String,

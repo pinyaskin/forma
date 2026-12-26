@@ -1,0 +1,10 @@
+Пакеты    bank.architecture@1.0.0, bank.capabilities@1.0.0, bank.security@1.0.0 → bank.architecture@2.0.0, bank.capabilities@2.0.0, bank.security@1.0.0
+Изменено scenario bank.architecture.own_transfer
+Изменено enum bank.capabilities.Decision
+Зависимые правила implement bank.capabilities.Antifraud.check, contract bank.capabilities.Antifraud.check, bank.architecture.banking, bank.architecture.security, bank.capabilities.Transfers, bank.capabilities.Antifraud
+Зависимые поля bank.capabilities.Antifraud.check.return.decision
+Совместимость со старыми потребителями
+  Логика · несовместимо    bank.architecture.own_transfer · examples/compatibility/before/journeys.form.md:8:20 · E202 В match пропущен вариант bank.capabilities.Decision.manual_review (см. examples/compatibility/after/modules.form:6:37)
+  Ревью    bank.capabilities.Antifraud.check.decision · добавлен вариант bank.capabilities.Decision.manual_review. Поставщик может возвращать прежние варианты
+  Контекст    bank.capabilities.Antifraud.check · транспорт без изменений (HTTP)
+  Контекст    bank.capabilities.Transfers.create · bank.architecture.banking (core_team) → bank.capabilities.Antifraud.check · bank.architecture.security (risk_team) · examples/compatibility/before/journeys.form.md:7:19

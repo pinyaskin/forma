@@ -144,6 +144,7 @@ impl<'a> Analyzer<'a, '_> {
         };
         self.d.index.connect(&op.name, caller);
         self.d.index.calls.push(CallSite {
+            argument_count: assignment.map(|(_, args)| args.len()),
             caller: caller.clone(),
             callee: op.name.clone(),
             scenario: scenario.clone(),
@@ -159,7 +160,25 @@ impl<'a> Analyzer<'a, '_> {
                 self.d.report("E202",&t.operation,format!("Для ответа Kafka {t} нужен отдельный обработчик. Синхронное присваивание недопустимо"),Some(&related));
             }
             let ty = if let Some(sig) = &op.signature {
-                if args.len() != sig.input.len() {
+                let missing: Vec<_> = sig
+                    .input
+                    .iter()
+                    .skip(args.len())
+                    .filter(|f| !f.optional)
+                    .collect();
+                if let Some(first) = missing.first() {
+                    let names = missing
+                        .iter()
+                        .map(|f| f.name.s())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    self.d.report(
+                        "E202",
+                        &t.operation,
+                        format!("{t}: не переданы обязательные аргументы {names}"),
+                        Some(&first.name),
+                    );
+                } else if args.len() > sig.input.len() {
                     self.d.report(
                         "E202",
                         &t.operation,

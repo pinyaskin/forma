@@ -603,6 +603,12 @@ impl<'a> Analyzer<'a, '_> {
                 a.body(steps, Some(o));
             }),
             Return(e) => {
+                if let Some(op) = self.scope.operation {
+                    self.d.index.symbols.insert(
+                        o.clone(),
+                        format!("{}.return", self.d.index.symbols[&op.name]),
+                    );
+                }
                 let expected = self
                     .scope
                     .operation

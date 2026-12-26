@@ -1,11 +1,11 @@
-use forma::{Document, compile, diff};
+use forma::{Document, compare, compile};
 use std::{
     env, fs,
     io::{self, Write},
     path::Path,
     process::ExitCode,
 };
-const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations] [-o путь] | refs файл имя | diff файл файл";
+const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations] [-o путь] | refs файл имя | diff файл файл [--fail-on-breaking]";
 fn save(input: &str, output: &str, text: &str) -> io::Result<()> {
     let path = Path::new(output);
     if path.try_exists()? && same_file::is_same_file(input, path)? {
@@ -30,6 +30,14 @@ fn read(file: &str) -> io::Result<Document> {
     Ok(compile(file, &fs::read_to_string(file)?))
 }
 fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
+    let normalized;
+    let (args, fail_on_breaking) = match args {
+        ["diff", "--fail-on-breaking", a, b] | ["diff", a, b, "--fail-on-breaking"] => {
+            normalized = ["diff", *a, *b];
+            (normalized.as_slice(), true)
+        }
+        _ => (args, false),
+    };
     let &[cmd, file, ref opts @ ..] = args else {
         return Err(USAGE.into());
     };
@@ -70,7 +78,7 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
                 && regex::Regex::new(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)*$")?
                     .is_match(opts[0])
         }
-        "diff" => opts.len() == 1,
+        "diff" => opts.len() == 1 && !file.starts_with("--") && !opts[0].starts_with("--"),
         _ => false,
     };
     if !valid {
@@ -154,8 +162,13 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
             }
         }
         "diff" => {
-            for line in diff(&doc, &other.unwrap())? {
+            let comparison = compare(&doc, other.as_ref().unwrap())?;
+            for line in comparison.lines {
                 writeln!(out, "{line}")?
+            }
+            if fail_on_breaking && comparison.breaking {
+                out.flush()?;
+                return Ok(1);
             }
         }
         _ => (),

@@ -1,5 +1,7 @@
 //! Forma compiler and dependency index.
 mod analyze;
+mod compatibility;
+pub use compatibility::{Comparison, compare};
 mod deployment;
 pub use deployment::{Boundary, Placement};
 mod diff;
@@ -212,6 +214,8 @@ pub enum ScenarioStep {
 }
 #[derive(Debug)]
 pub struct CallSite {
+    /// None for a draft call, Some(0) for a checked call with no arguments.
+    pub argument_count: Option<usize>,
     pub caller: Token,
     pub callee: Token,
     pub scenario: Token,

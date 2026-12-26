@@ -172,46 +172,7 @@ fn label(p: Option<&Placement>) -> String {
 }
 
 fn signatures(d: &Document) -> Map<&str, String> {
-    // An unchanged type name can still refer to a changed entity or enum.
-    let types: Map<_, _> = d
-        .nodes()
-        .filter(|n| matches!(n.kind, Alias(..) | Entity(..) | Enum(..)))
-        .map(|n| (n.name.s(), n))
-        .collect();
-    let mut result = Map::new();
-    for n in d.nodes() {
-        if let Module(ops) = &n.kind {
-            for op in ops {
-                if let Some(sig) = &op.signature {
-                    let mut pending: Vec<_> = sig
-                        .input
-                        .iter()
-                        .chain(&sig.output)
-                        .map(|f| f.ty.s())
-                        .collect();
-                    let mut used = Map::new();
-                    while let Some(name) = pending.pop() {
-                        let Some(&node) = types.get(name) else {
-                            continue;
-                        };
-                        if used.insert(name, node).is_some() {
-                            continue;
-                        }
-                        match &node.kind {
-                            Alias(t, ..) => pending.push(t.s()),
-                            Entity(fields) => pending.extend(fields.iter().map(|f| f.ty.s())),
-                            _ => (),
-                        }
-                    }
-                    result.insert(
-                        d.index.symbols[&op.name].as_str(),
-                        serde_json::to_string(&(sig, used)).unwrap(),
-                    );
-                }
-            }
-        }
-    }
-    result
+    compatibility::Catalog::new(d).fingerprints()
 }
 
 // Only call edges participate here. Importing a module or mentioning its

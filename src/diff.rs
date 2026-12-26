@@ -118,6 +118,9 @@ fn prose(d: &Document) -> String {
     out
 }
 pub fn diff(old: &Document, new: &Document) -> Result<Vec<String>, &'static str> {
+    Ok(compare(old, new)?.lines)
+}
+pub(super) fn changes(old: &Document, new: &Document) -> Result<Vec<String>, &'static str> {
     if !old.valid() || !new.valid() {
         return Err("Ошибки анализа");
     }
@@ -257,11 +260,16 @@ pub fn diff(old: &Document, new: &Document) -> Result<Vec<String>, &'static str>
             }
         }
         for n in d.nodes() {
+            let label = d
+                .index
+                .symbols
+                .get(&n.name)
+                .map_or(n.name.s(), String::as_str);
             if consumers.contains(&n.name)
                 && !changed.contains(&n.key())
-                && !affected.contains(&n.name.s())
+                && !affected.contains(&label)
             {
-                affected.push(n.name.s())
+                affected.push(label)
             }
         }
     }
