@@ -2,6 +2,7 @@ use super::*;
 impl Node {
     fn key(&self) -> String {
         let k = match self.kind {
+            Service { .. } => "service",
             Enum(..) => "enum",
             Module(..) => "module",
             Scenario(..) => "scenario",
@@ -30,6 +31,7 @@ impl Node {
     }
     fn normalize(&mut self) {
         match &mut self.kind {
+            Service { modules, .. } => modules.sort_by(|a, b| a.text.cmp(&b.text)),
             When(_, steps) | Contract(_, _, _, steps) | Branch(_, steps) | Loop(_, steps) => {
                 for s in steps {
                     s.normalize()
@@ -103,7 +105,7 @@ pub fn diff(old: &Document, new: &Document) -> Result<Vec<String>, &'static str>
     if !old.valid() || !new.valid() {
         return Err("Ошибки анализа");
     }
-    let mut out = vec![];
+    let mut out = deployment::compare(old, new);
     let mut changed = Set::new();
     fn indexed(d: &Document) -> Vec<(String, &Node)> {
         let mut count = Map::new();

@@ -1,0 +1,12 @@
+Пакеты    bank.architecture@1.0.0, bank.capabilities@1.0.0
+bank.capabilities.Ledger    bank.architecture.banking (core_team) → bank.architecture.accounting (accounting_team)
+  Потребитель    bank.capabilities.Transfers.create · bank.architecture.banking (core_team)
+  Операция       bank.capabilities.Ledger.transfer · bank.architecture.banking (core_team) → bank.architecture.accounting (accounting_team)
+  Место вызова   examples/deployment/../logical/journeys.form.md:10:27 → bank.architecture.own_transfer → bank.capabilities.Ledger.transfer
+  Сигнатура      без изменений
+  Связь          внутри сервиса → между сервисами
+  Транспорт      не проверено, отсутствует contract bank.capabilities.Ledger.transfer
+  Ревью          Как обработать потерю ответа и повторный вызов?
+Переходов из внутренних вызовов в межсервисные: 1
+Изменено service bank.architecture.banking
+Добавлено service bank.architecture.accounting

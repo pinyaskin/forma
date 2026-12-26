@@ -15,8 +15,14 @@ fn declarations(unit: &Document) -> Vec<&Token> {
                 names.push(&n.name);
                 names.extend(members.iter().map(|m| &m.name));
             }
-            Alias(..) | Entity(..) | Contract(..) | Let(_) | Enum(..) | Module(..)
-            | Scenario(..) => names.push(&n.name),
+            Alias(..)
+            | Entity(..)
+            | Contract(..)
+            | Let(_)
+            | Enum(..)
+            | Module(..)
+            | Scenario(..)
+            | Service { .. } => names.push(&n.name),
             _ => (),
         }
     }
@@ -224,6 +230,12 @@ impl Names<'_> {
     fn node(&mut self, n: &mut Node) {
         let input = matches!(n.kind, Input(_));
         match &mut n.kind {
+            Service { modules, .. } => {
+                qualify(self.pkg, &mut n.name);
+                for m in modules {
+                    self.global(m)
+                }
+            }
             Enum(_) => qualify(self.pkg, &mut n.name),
             Module(ops) => {
                 qualify(self.pkg, &mut n.name);

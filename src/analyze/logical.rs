@@ -3,6 +3,9 @@ use super::*;
 impl<'a> Schema<'a> {
     pub(super) fn operations(&mut self, d: &mut Document, module: &'a Token, ops: &'a [Operation]) {
         for op in ops {
+            d.index
+                .operation_modules
+                .insert(op.name.clone(), module.text.clone());
             let key = format!("{module}.{}", op.name);
             let old = self.operations.insert(key.clone(), op);
             d.unique(&op.name, old.map(|o| &o.name));

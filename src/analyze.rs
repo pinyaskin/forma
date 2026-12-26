@@ -123,6 +123,7 @@ impl<'a> Schema<'a> {
         }
         for &n in nodes {
             match &n.kind {
+                Service { owners, modules } => d.place(&n.name, owners, modules, &self.modules),
                 Module(ops) => {
                     for op in ops {
                         if let Some(sig) = &op.signature {

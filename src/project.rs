@@ -146,6 +146,7 @@ pub fn load_project(path: &Path) -> io::Result<Project> {
         }
     }
     if d.valid() {
+        d.packages.clone_from(&project.versions);
         resolve::link(&mut project, units);
     }
     project

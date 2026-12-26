@@ -1,5 +1,7 @@
 //! Forma compiler and dependency index.
 mod analyze;
+mod deployment;
+pub use deployment::{Boundary, Placement};
 mod diff;
 mod example;
 mod parser;
@@ -178,6 +180,10 @@ pub struct CallSite {
 }
 #[derive(Clone, Debug, Serialize)]
 pub enum Kind {
+    Service {
+        owners: Vec<Token>,
+        modules: Vec<Token>,
+    },
     Enum(Vec<Token>),
     Module(Vec<Operation>),
     Scenario(Option<Target>, Vec<ScenarioStep>),
@@ -201,6 +207,8 @@ pub enum Kind {
 use Kind::*;
 #[derive(Default, Debug)]
 pub struct Index {
+    pub placements: Map<String, Placement>,
+    pub operation_modules: Map<Token, String>,
     pub calls: Vec<CallSite>,
     pub origins: Map<Token, Token>,
     pub imports: Map<Token, Token>,
@@ -221,6 +229,8 @@ impl Index {
             }
             let entry = if self.imports.contains_key(at) {
                 ("Импорт", &at.pos)
+            } else if self.placements.get(name).is_some_and(|p| p.at == *at) {
+                ("Размещение", &at.pos)
             } else if let Some(site) = calls.get(at) {
                 ("Вызов", &site.pos)
             } else if self.origins.values().any(|t| t == target) {
@@ -285,6 +295,7 @@ pub struct Block {
 }
 #[derive(Default, Debug)]
 pub struct Document {
+    pub packages: Map<String, String>,
     pub(crate) imports: Vec<project::Import>,
     pub file: String,
     pub source: String,

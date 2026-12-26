@@ -2,7 +2,7 @@
 
 Локальный компилятор требований на Rust. Читает UTF-8 Markdown с блоками `forma` или чистый исходник `.form`, проверяет схемы и правила, находит зависимости и собирает русскоязычный Markdown. Описание языка см. в [FORMA_SPEC.md](FORMA_SPEC.md).
 
-Реализованы первые два этапа [архитектурного расширения](FORMA_ARCHITECTURE_SPEC.md) — локальные пакеты, импорты, модули и сценарии. См. [пример проекта](examples/logical/forma.toml).
+Реализованы первые три этапа [архитектурного расширения](FORMA_ARCHITECTURE_SPEC.md) — локальные пакеты, импорты, модули, сценарии и карта сервисов. См. [пример проекта](examples/deployment/accounting.toml).
 
 ## Локальные пакеты
 
@@ -29,7 +29,23 @@ cargo run --locked -- render examples/logical/forma.toml --view logical -o targe
 
 В [уточнённой модели](examples/logical/modules.form) описаны входы, результаты и перечисления. [Сценарий в Markdown](examples/logical/journeys.form.md) получает параметры из исходной операции. Компилятор проверяет позиционные аргументы, обращения к полям и все варианты `match`. Локальные значения ветки видны только внутри неё.
 
-Для проектов уровень `logical` и одноимённое представление выбраны по умолчанию. Рендер создаёт Markdown с графом Mermaid, таблицами и ветками сценариев. В выводе `refs` различаются импорты, вызовы, источники сценариев и остальные использования. Сравнение `diff` пока доступно только для отдельных документов.
+Для проектов уровень `logical` и одноимённое представление выбраны по умолчанию. Рендер создаёт Markdown с графом Mermaid, таблицами и ветками сценариев. В выводе `refs` различаются импорты, вызовы, источники сценариев, размещение и остальные использования.
+
+## Сервисы и перенос модулей
+
+Три снимка используют одни и те же [модули](examples/logical/modules.form) и [сценарий](examples/logical/journeys.form.md). В [монолите](examples/deployment/monolith.form) все операции выполняет банковский сервис. Затем [антифрод](examples/deployment/banking.form) переходит в `security`, а [бухгалтерия](examples/deployment/accounting.form) — в `accounting`.
+
+```sh
+cargo run --locked -- check examples/deployment/monolith.toml --level deployment --strict
+cargo run --locked -- check examples/deployment/accounting.toml --level deployment --json
+cargo run --locked -- render examples/deployment/accounting.toml --view services
+cargo run --locked -- refs examples/deployment/accounting.toml bank.capabilities.Ledger
+cargo run --locked -- diff examples/deployment/banking.toml examples/deployment/accounting.toml
+```
+
+Сервис назначает исполнителя через `implements` и указывает команду через `owner`. Два назначения одного модуля дают ошибку `E102` на любом уровне. Проверка `deployment` добавляет предупреждения о модуле без исполнителя (`W403`), сервисе без владельца (`W404`) и межсервисном вызове без контракта (`W405`). В последнем снимке ожидаются два `W405`. Транспортные контракты операций запланированы на четвёртый этап.
+
+В [отчёте о переносе](tests/resources/deployment.txt) показан один новый межсервисный вызов — `Ledger.transfer`. Повторы одной пары операций учитываются один раз с сохранением всех мест вызова. Если исполнитель неизвестен или сценарий внешний, компилятор не делает вывода о границе сервисов. Сравнение двух корректных снимков возвращает код 0 даже при наличии изменений. Проверка старых клиентов против новых определений запланирована на пятый этап.
 
 ## Сборка и CI
 

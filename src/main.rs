@@ -5,7 +5,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-const USAGE: &str = "forma check файл [--level logical] [--json] [--strict] | render файл [--view logical] [-o путь] | refs файл имя | diff файл файл";
+const USAGE: &str = "forma check файл [--level logical|deployment] [--json] [--strict] | render файл [--view logical|services] [-o путь] | refs файл имя | diff файл файл";
 fn save(input: &str, output: &str, text: &str) -> io::Result<()> {
     let path = Path::new(output);
     if path.try_exists()? && same_file::is_same_file(input, path)? {
@@ -39,15 +39,22 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
         "render" => "--view",
         _ => "",
     };
-    let mut logical = false;
+    let mut mode = if cmd == "render" && file.ends_with(".toml") {
+        "logical"
+    } else {
+        ""
+    };
     if !selector.is_empty()
         && let Some(i) = flags.iter().position(|s| *s == selector)
     {
-        if flags.get(i + 1) != Some(&"logical") {
+        mode = flags.get(i + 1).copied().unwrap_or("");
+        if !matches!(
+            (cmd, mode),
+            (_, "logical") | ("render", "services") | ("check", "deployment")
+        ) {
             return Err(USAGE.into());
         }
         flags.drain(i..i + 2);
-        logical = true;
     }
     let opts = flags.as_slice();
     let valid = match cmd {
@@ -67,11 +74,10 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
     if !valid {
         return Err(USAGE.into());
     }
-    if cmd == "diff" && (file.ends_with(".toml") || opts[0].ends_with(".toml")) {
-        return Err("Сравнение проектов пока не поддерживается".into());
+    if cmd == "diff" && file.ends_with(".toml") != opts[0].ends_with(".toml") {
+        return Err("Для сравнения укажите два проекта или два документа".into());
     }
     let doc = if cmd == "render" && file.ends_with(".toml") {
-        logical = true;
         let project = forma::load_project(Path::new(file))?;
         if let ["-o", output] = opts
             && Path::new(output).try_exists()?
@@ -91,12 +97,18 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
     } else {
         None
     };
+    let extra = if mode == "deployment" && doc.valid() {
+        doc.deployment_warnings()
+    } else {
+        vec![]
+    };
     let mut diagnostics: Vec<_> = doc
         .diagnostics
         .iter()
+        .chain(&extra)
         .chain(other.iter().flat_map(|d| &d.diagnostics))
         .collect();
-    diagnostics.sort_by_key(|d| &d.pos.file);
+    diagnostics.sort_by_key(|d| (&d.pos, d.code));
     let mut out = io::stdout().lock();
     if cmd == "check" && opts.contains(&"--json") {
         writeln!(out, "{}", serde_json::to_string(&diagnostics)?)?
@@ -114,10 +126,10 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
     }
     match cmd {
         "render" => {
-            let text = if logical {
-                doc.render_logical()?
-            } else {
-                doc.render()?
+            let text = match mode {
+                "logical" => doc.render_logical()?,
+                "services" => doc.render_services()?,
+                _ => doc.render()?,
             };
             if opts.is_empty() {
                 write!(out, "{text}")?

@@ -1,0 +1,16 @@
+import bank.capabilities { Transfers, Antifraud, Ledger }
+
+service banking {
+    owner core_team
+    implements Transfers
+}
+
+service security {
+    owner risk_team
+    implements Antifraud
+}
+
+service accounting {
+    owner accounting_team
+    implements Ledger
+}

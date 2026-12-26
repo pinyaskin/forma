@@ -439,6 +439,26 @@ impl Syntax {
                 continue;
             }
             nodes.push(match self.s() {
+                "service" => {
+                    self.take();
+                    let name = self.id()?;
+                    let mut owners = vec![];
+                    let mut modules = vec![];
+                    self.open()?;
+                    while !self.eat("}") {
+                        if self.eat("owner") {
+                            owners.push(self.id()?);
+                        } else {
+                            self.want("implements")?;
+                            modules.push(self.symbol()?);
+                        }
+                        self.boundary()?;
+                    }
+                    Node {
+                        name,
+                        kind: Service { owners, modules },
+                    }
+                }
                 "module" => {
                     self.take();
                     Node {
