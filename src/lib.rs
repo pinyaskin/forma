@@ -3,6 +3,8 @@ mod analyze;
 mod diff;
 mod example;
 mod parser;
+mod project;
+pub use project::{Project, load_project};
 mod render;
 pub use diff::diff;
 pub use parser::compile;
@@ -161,6 +163,7 @@ pub enum Kind {
 use Kind::*;
 #[derive(Default, Debug)]
 pub struct Index {
+    pub imports: Map<Token, Token>,
     pub assignments: Map<Token, String>,
     pub symbols: Map<Token, String>,
     pub uses: Map<Token, Token>,
@@ -186,11 +189,15 @@ impl Index {
         self.connect(target, owner)
     }
     pub fn refs(&self, name: &str) -> Vec<&Pos> {
-        self.uses
+        let mut refs: Vec<_> = self
+            .uses
             .iter()
+            .chain(&self.imports)
             .filter(|(_, t)| self.symbols.get(t).is_some_and(|s| s == name))
             .map(|(t, _)| &t.pos)
-            .collect()
+            .collect();
+        refs.sort();
+        refs
     }
     pub fn affected(&self, start: &Set<Token>) -> Set<Token> {
         Self::reachable(&self.consumers, start)
@@ -217,6 +224,7 @@ pub struct Block {
 }
 #[derive(Default, Debug)]
 pub struct Document {
+    pub(crate) imports: Vec<project::Import>,
     pub file: String,
     pub source: String,
     pub blocks: Vec<Block>,

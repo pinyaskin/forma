@@ -1,0 +1,9 @@
+[[packages]]
+name = "bank.model"
+version = "1.0.0"
+files = ["model/order.form", "model/types.form"]
+
+[[packages]]
+name = "bank.client"
+version = "1.0.0"
+files = ["client/preview.form.md"]

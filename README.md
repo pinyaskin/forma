@@ -2,7 +2,19 @@
 
 Локальный компилятор требований на Rust. Читает UTF-8 Markdown с блоками `forma` или чистый исходник `.form`, проверяет схемы и правила, находит зависимости и собирает русскоязычный Markdown. Описание языка см. в [FORMA_SPEC.md](FORMA_SPEC.md).
 
-Проект расширения для будущей разработки — [модули, сервисы и эволюция контрактов](FORMA_ARCHITECTURE_SPEC.md).
+Первый этап [архитектурного расширения](FORMA_ARCHITECTURE_SPEC.md) поддерживает локальные пакеты и импорты. См. [пример проекта](examples/packages/forma.toml).
+
+## Локальные пакеты
+
+```sh
+cargo run --locked -- check examples/packages/forma.toml --strict --json
+cargo run --locked -- refs examples/packages/forma.toml bank.model.Order
+cargo run --locked -- refs examples/packages/forma.toml bank.model.Order.id
+```
+
+Каждая секция `[[packages]]` задаёт имя `name`, точную версию `version` и список `files`. Пути отсчитываются от каталога манифеста. Объявления пакета видны во всех его файлах. Запись `import bank.model { Order }` открывает имя `Order` во всех блоках текущего документа. Для прямой ссылки на тип `TransferId` из поля заявки его нужно импортировать отдельно.
+
+Для проектов доступны `check` и `refs`. В выводе `refs` импорты отделены от использований. Команды `render` и `diff` пока работают с отдельными документами.
 
 ## Сборка и CI
 

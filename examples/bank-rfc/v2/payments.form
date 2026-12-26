@@ -2,7 +2,7 @@ module retail.payments@2.0.0
 import bank.transfers@2.0.0 { payments, risk, core, Order, TransferId, Status, Decision }
 
 service orchestrator implements payments {
-    private enum Phase { screening, reviewing, posting, completed, rejected }
+    enum Phase { screening, reviewing, posting, completed, rejected }
 
     operation submit(order: Order) -> Status {
         atomic once by order.id compare order {

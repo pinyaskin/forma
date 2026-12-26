@@ -25,6 +25,9 @@ fn save(input: &str, output: &str, text: &str) -> io::Result<()> {
     Ok(())
 }
 fn read(file: &str) -> io::Result<Document> {
+    if file.ends_with(".toml") {
+        return Ok(forma::load_project(Path::new(file))?.document);
+    }
     Ok(compile(file, &fs::read_to_string(file)?))
 }
 fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
@@ -39,13 +42,19 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
         "render" => matches!(opts, [] | ["-o", _]),
         "refs" => {
             opts.len() == 1
-                && regex::Regex::new(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")?.is_match(opts[0])
+                && regex::Regex::new(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)*$")?
+                    .is_match(opts[0])
         }
         "diff" => opts.len() == 1,
         _ => false,
     };
     if !valid {
         return Err(USAGE.into());
+    }
+    if (cmd == "render" && file.ends_with(".toml"))
+        || (cmd == "diff" && (file.ends_with(".toml") || opts[0].ends_with(".toml")))
+    {
+        return Err("Для проектов пока доступны check и refs".into());
     }
     let doc = read(file)?;
     let other = if cmd == "diff" {
@@ -78,8 +87,21 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
         "render" if opts.is_empty() => write!(out, "{}", doc.render()?)?,
         "render" => save(file, opts[1], &doc.render()?)?,
         "refs" => {
-            for p in doc.index.refs(opts[0]) {
-                writeln!(out, "{p}")?
+            if file.ends_with(".toml") {
+                for (label, entries) in [
+                    ("Импорт", &doc.index.imports),
+                    ("Использование", &doc.index.uses),
+                ] {
+                    for (at, target) in entries {
+                        if doc.index.symbols.get(target).is_some_and(|s| s == opts[0]) {
+                            writeln!(out, "{label}  {}", at.pos)?;
+                        }
+                    }
+                }
+            } else {
+                for p in doc.index.refs(opts[0]) {
+                    writeln!(out, "{p}")?
+                }
             }
         }
         "diff" => {

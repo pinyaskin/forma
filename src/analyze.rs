@@ -55,7 +55,7 @@ impl Document {
         }
     }
 }
-fn primitive(s: &str) -> bool {
+pub(super) fn primitive(s: &str) -> bool {
     matches!(
         s,
         "long" | "decimal" | "bool" | "string" | "date" | "datetime"

@@ -9,6 +9,40 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 static NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r\n?|\n").unwrap());
 
 pub fn compile(file: &str, source: &str) -> Document {
+    let mut doc = parse(file, source);
+    if file.ends_with(".toml") {
+        let at = Token {
+            text: file.into(),
+            pos: Pos {
+                file: file.into(),
+                line: 1,
+                column: 1,
+            },
+        };
+        doc.report(
+            "E001",
+            &at,
+            "Для сборки проекта используйте load_project",
+            None,
+        );
+    }
+    for import in std::mem::take(&mut doc.imports) {
+        doc.report(
+            "E101",
+            &import.package,
+            "Для import нужен проект forma.toml",
+            None,
+        );
+    }
+    if doc.valid() {
+        analyze::run(&mut doc)
+    }
+    doc.diagnostics
+        .sort_by_key(|d| (d.pos.line, d.pos.column, d.code));
+    doc
+}
+
+pub(super) fn parse(file: &str, source: &str) -> Document {
     let mut doc = Document {
         file: file.into(),
         source: source.into(),
@@ -100,16 +134,11 @@ pub fn compile(file: &str, source: &str) -> Document {
             },
         });
         let mut p = Syntax { tokens, i: 0 };
-        match p.file() {
+        match p.file(&mut doc.imports) {
             Ok(nodes) => doc.blocks.push(Block { start, end, nodes }),
             Err((code, msg)) => doc.report(code, &p.tokens[p.i], msg, None),
         }
     }
-    if doc.valid() {
-        analyze::run(&mut doc)
-    }
-    doc.diagnostics
-        .sort_by_key(|d| (d.pos.line, d.pos.column, d.code));
     doc
 }
 
@@ -158,6 +187,13 @@ impl Syntax {
         }
         self.lines();
         Ok(())
+    }
+    fn symbol(&mut self) -> Parsed<Token> {
+        if self.s().as_bytes()[0].is_ascii_uppercase() {
+            Ok(self.take())
+        } else {
+            self.id()
+        }
     }
     fn id(&mut self) -> Parsed<Token> {
         let s = self.s();
@@ -222,7 +258,7 @@ impl Syntax {
             self.i += 2;
             depth += 1
         }
-        let t = self.id()?;
+        let t = self.symbol()?;
         for _ in 0..depth {
             self.want("]")?;
         }
@@ -317,14 +353,35 @@ impl Syntax {
             kind: Endpoint(verb, path, input, output),
         })
     }
-    fn file(&mut self) -> Parsed<Vec<Node>> {
+    fn import(&mut self) -> Parsed<project::Import> {
+        let mut package = self.id()?;
+        while self.eat(".") {
+            package.text.push('.');
+            package.text.push_str(self.id()?.s());
+        }
+        self.open()?;
+        let mut names = vec![self.symbol()?];
+        while self.eat(",") {
+            self.lines();
+            names.push(self.symbol()?);
+        }
+        self.lines();
+        self.close()?;
+        Ok(project::Import { package, names })
+    }
+    fn file(&mut self, imports: &mut Vec<project::Import>) -> Parsed<Vec<Node>> {
         let mut nodes = vec![];
         self.lines();
         while self.i + 1 < self.tokens.len() {
+            if self.eat("import") {
+                imports.push(self.import()?);
+                self.boundary()?;
+                continue;
+            }
             nodes.push(match self.s() {
                 "type" => {
                     self.take();
-                    let name = self.id()?;
+                    let name = self.symbol()?;
                     self.want("=")?;
                     let (t, d) = self.ty()?;
                     let limit = if self.s() == "{" {
@@ -345,7 +402,7 @@ impl Syntax {
                 "entity" => {
                     self.take();
                     Node {
-                        name: self.id()?,
+                        name: self.symbol()?,
                         kind: Entity(self.block(|p| p.field("entity"))?),
                     }
                 }
@@ -477,7 +534,7 @@ impl Syntax {
                 let ty = if self.s() == "{" {
                     None
                 } else {
-                    Some(self.id()?)
+                    Some(self.symbol()?)
                 };
                 Add(r, Box::new(self.object(ty)?))
             }
@@ -641,7 +698,7 @@ impl Syntax {
                 Value(r, None, None)
             });
         }
-        let name = self.id()?;
+        let name = self.symbol()?;
         if self.s() == "{" {
             return self.object(Some(name));
         }

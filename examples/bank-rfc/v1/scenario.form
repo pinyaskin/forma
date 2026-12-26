@@ -1,7 +1,7 @@
 module bank.journeys@1.0.0
 import bank.transfers@1.0.0 { payments, risk, core, Order, Decision, Status, Posting }
 
-export scenario own_transfer(order: Order) {
+scenario own_transfer(order: Order) {
     customer -> payments.submit(order)
     payments -> risk.screen(order)
     risk -> payments.assessed(order.id, decision)
