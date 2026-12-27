@@ -1,5 +1,5 @@
 use super::*;
-use crate::trace::{Expansion, Step, Walker};
+use crate::trace::{Expansion, ResourceAction, Step, Walker};
 use std::fmt::Write;
 
 struct Graph<'a> {
@@ -43,12 +43,16 @@ impl<'a> Graph<'a> {
                         self.collect(to, body);
                     }
                 }
-                Step::Resource(resource, member, action) => {
+                Step::Resource(resource, member, action, _) => {
                     if self.group != GroupBy::Resource {
                         continue;
                     }
                     self.nodes.insert(resource.s());
-                    self.edge(from, resource.s(), || format!("{action}{member}"));
+                    self.edge(from, resource.s(), || match action {
+                        ResourceAction::Call => member.to_string(),
+                        ResourceAction::Select => format!("select {member}"),
+                        ResourceAction::Update => format!("update {member}"),
+                    });
                 }
                 Step::Block(_, body) => self.collect(from, body),
                 Step::Match(_, arms) => {

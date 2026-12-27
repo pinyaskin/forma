@@ -6,7 +6,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations|sequence|flowchart] [--scenario имя | --implement модуль.операция [--depth N] [--trace]] [--group-by operation|module|service|resource] [--show-operations] [-o путь] | refs файл имя | diff файл файл [--fail-on-breaking]";
+const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations|sequence|flowchart] [--scenario имя | --implement модуль.операция [--depth N] [--trace]] [--group-by operation|module|service|resource] [--show-operations] [--lang ru|en] [--dict файл.toml] [-o путь] | refs файл имя | diff файл файл [--fail-on-breaking]";
 fn save(input: &str, output: &str, text: &str) -> io::Result<()> {
     let path = Path::new(output);
     if path.try_exists()? && same_file::is_same_file(input, path)? {
@@ -106,6 +106,25 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
         return Err(
             "Для --view sequence укажите --scenario имя или --implement модуль.операция".into(),
         );
+    }
+    let mut language = forma::Language::default();
+    let mut dictionary_path = None;
+    if mode == "sequence" {
+        for flag in ["--lang", "--dict"] {
+            if let Some(i) = flags.iter().position(|s| *s == flag) {
+                let value = flags
+                    .get(i + 1)
+                    .copied()
+                    .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                    .ok_or(USAGE)?;
+                if flag == "--lang" {
+                    language = value.parse()?
+                } else {
+                    dictionary_path = Some(value)
+                }
+                flags.drain(i..i + 2);
+            }
+        }
     }
     let mut show_operations = false;
     if mode == "flowchart"
@@ -225,15 +244,32 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
                 "flowchart" => {
                     doc.render_flowchart_with_operations(entry, options, show_operations)?
                 }
-                "sequence" => match entry {
-                    Some(Entry::Implementation(name)) => {
-                        doc.render_implementation_sequence_with_options(name, options)?
-                    }
-                    Some(Entry::Scenario(name)) => {
-                        doc.render_grouped_sequence(name, options.group_by)?
-                    }
-                    _ => return Err(USAGE.into()),
-                },
+                "sequence" => {
+                    let dictionary = if let Some(path) = dictionary_path {
+                        let source =
+                            fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+                        if let ["-o", output] = opts
+                            && Path::new(output).try_exists()?
+                            && same_file::is_same_file(path, output)?
+                        {
+                            return Err("Нельзя перезаписать словарь".into());
+                        }
+                        Some(
+                            forma::SequenceDictionary::from_toml(&source)
+                                .map_err(|e| format!("{path}: {e}"))?,
+                        )
+                    } else {
+                        None
+                    };
+                    doc.render_sequence_with_options(
+                        entry.ok_or(USAGE)?,
+                        forma::SequenceRenderOptions {
+                            diagram: options,
+                            language,
+                            dictionary: dictionary.as_ref(),
+                        },
+                    )?
+                }
                 _ => doc.render()?,
             };
             if opts.is_empty() {

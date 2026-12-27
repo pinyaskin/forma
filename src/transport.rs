@@ -38,6 +38,30 @@ pub struct Binding {
     pub correlation_type: Option<Type>,
 }
 impl Binding {
+    pub(crate) fn sequence_summary(&self, lang: Language) -> String {
+        let mut parts = vec![format!("{} {}", self.protocol, self.route)];
+        for (name, source) in &self.inputs {
+            let description = if lang == Language::Ru {
+                source.replacen(" default ", " по умолчанию ", 1)
+            } else {
+                source.clone()
+            };
+            parts.push(format!("{name} {} {description}", lang.pick("из", "from")));
+        }
+        for (key, value) in &self.guarantees {
+            let ru = match key.as_str() {
+                "idempotent by" => "идемпотентность по",
+                "request key" => "ключ запроса",
+                "response key header" => "заголовок ключа ответа",
+                "correlate" => "корреляция",
+                "delivery" => "доставка",
+                _ => key,
+            };
+            parts.push(format!("{} {value}", lang.pick(ru, key)));
+        }
+        parts.join(", ")
+    }
+
     pub fn summary(&self) -> String {
         let mut parts = vec![format!("{} {}", self.protocol, self.route)];
         parts.extend(

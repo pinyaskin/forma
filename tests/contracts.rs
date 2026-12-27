@@ -225,10 +225,10 @@ fn match_must_return_on_every_path() {
     let text = ok(s)
         .render_implementation_sequence("Ledger.transfer")
         .unwrap();
-    assert!(text.contains("p0->>p1: check(:order) → verdict"));
-    assert!(text.contains("alt :verdict.decision = approved"));
-    assert!(text.contains("else :verdict.decision = rejected"));
-    assert_eq!(text.matches("p0-->>caller: return").count(), 2);
+    assert!(text.contains("p0->>p1: Вызвать Antifraud.check"));
+    assert!(text.contains("alt verdict.decision — approved"));
+    assert!(text.contains("else verdict.decision — rejected"));
+    assert_eq!(text.matches("p0-->>caller: Вернуть результат").count(), 2);
     error(&s.replace("return { result = booked }", ""), "E202");
     error(&s.replace("approved =>", "typo =>"), "E101");
     error(&s.replace("result = declined", "result = approved"), "E101");
@@ -316,6 +316,12 @@ fn implementation_sequence_marks_early_return() {
     let text = snapshot(HTTP)
         .render_implementation_sequence("Antifraud.check")
         .unwrap();
-    assert!(text.contains("opt lt(100000, :order.amount)\n        break return"));
-    assert!(text.contains("return { decision = rejected }\n        end\n    end\n    p0-->>caller: return { decision = approved }"));
+    assert!(text.contains("opt 100000 меньше order.amount\n        break Досрочный возврат"));
+    assert!(
+        text.contains(
+            "Вернуть результат\n        end\n    end\n    p0-->>caller: Вернуть результат"
+        )
+    );
+    assert!(text.contains("return { decision = rejected }"));
+    assert!(text.contains("return { decision = approved }"));
 }

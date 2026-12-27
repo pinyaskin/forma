@@ -13,8 +13,10 @@ pub mod workspace;
 pub use project::{Project, load_project};
 pub use transport::*;
 mod render;
+mod sequence_text;
 pub use diff::diff;
 pub use parser::compile;
+pub use sequence_text::{Language, SequenceDictionary, SequenceRenderOptions};
 mod trace;
 pub use trace::{DiagramOptions, Entry, GroupBy};
 pub type SequenceOptions = DiagramOptions;
@@ -357,6 +359,7 @@ pub struct Block {
 }
 #[derive(Default, Debug)]
 pub struct Document {
+    pub(crate) annotations: sequence_text::Annotations,
     pub packages: Map<String, String>,
     pub(crate) imports: Vec<project::Import>,
     pub file: String,

@@ -130,6 +130,7 @@ pub(super) fn link(project: &mut Project, mut units: Map<String, Document>) {
             deps.remove(&file);
         }
         let unit = units.remove(&file).unwrap();
+        d.annotations.extend(unit.annotations);
         for mut block in unit.blocks {
             block.start += d.source.len();
             block.end += d.source.len();

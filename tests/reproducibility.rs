@@ -118,13 +118,18 @@ fn cyclic_graph_keeps_every_site_but_sequence_is_finite() {
         sequence,
         include_str!("resources/checkout.md").replace("\r\n", "\n")
     );
-    assert_eq!(sequence.matches("p0->>p1: reserve").count(), 2);
-    assert!(sequence.contains("транспорт не задан"));
+    assert_eq!(
+        sequence
+            .matches("p0->>p1: Вызвать bank.stock.Stock.reserve")
+            .count(),
+        2
+    );
+    assert!(sequence.contains("| не задан |"));
     assert!(!sequence.contains("resubmit"));
     assert!(!sequence.contains("checkout.form.md:25:"));
-    assert_eq!(sequence.matches("alt :").count(), 2);
+    assert_eq!(sequence.matches("alt ").count(), 2);
     let backward = d.render_sequence("resubmit").unwrap();
-    assert!(backward.contains("submit → submitted"));
+    assert!(backward.contains("Вызвать bank.orders.Orders.submit"));
     assert!(!backward.contains("reserve"));
 }
 
@@ -160,20 +165,25 @@ fn sequence_uses_selected_transport_and_preserves_branches() {
     let http = document(Path::new("examples/contracts/http.toml"))
         .render_sequence("own_transfer")
         .unwrap();
-    assert!(http.contains("p0->>p1: check → verdict · HTTP"));
+    assert!(http.contains("p0->>p1: Вызвать bank.capabilities.Antifraud.check · HTTP"));
     let manual = document(Path::new("examples/compatibility/after/forma.toml"))
         .render_sequence("own_transfer")
         .unwrap();
-    assert!(manual.contains("else :verdict.decision = manual_review"));
-    assert_eq!(manual.matches("transfer → posting").count(), 1);
+    assert!(manual.contains("else verdict.decision — manual_review"));
+    assert_eq!(
+        manual
+            .matches("Вызвать bank.capabilities.Ledger.transfer")
+            .count(),
+        1
+    );
     let draft = compile(
         "external.form",
         "module A { operation log }\nscenario external { let tag = \"a|b\"\ncall A.log\ncall A.log }",
     );
     let external = draft.render_sequence("external").unwrap();
     assert!(external.contains("actor p0 as external"));
-    assert_eq!(external.matches("call log · транспорт не задан").count(), 2);
-    assert!(external.contains("Note over p0: let tag"));
+    assert_eq!(external.matches("Вызвать A.log").count(), 2);
+    assert!(external.contains("Note over p0: Вычислить tag"));
     assert!(!external.contains("p1->>p0"));
 }
 
@@ -297,7 +307,8 @@ fn implementation_sequence_is_scoped_to_one_body() {
             .unwrap()
     );
     assert_eq!(
-        text.matches("p0->>p1: reserve(:id) → first · HTTP").count(),
+        text.matches("p0->>p1: Вызвать bank.stock.Stock.reserve · HTTP")
+            .count(),
         1
     );
     assert!(text.contains("bank.orders.warehouse"));
@@ -338,7 +349,7 @@ implement Batch.run {
     );
     assert!(d.valid(), "{:?}", d.diagnostics);
     let text = d.render_implementation_sequence("Batch.run").unwrap();
-    assert!(text.contains("opt :ids is not empty\n        loop for each id in :ids\n            Note over p0: let copy = :id\n        end\n    end"));
+    assert!(text.contains("opt ids не пуст\n        loop Для каждого id из ids\n            Note over p0: Сохранить id в copy\n        end\n    end"));
 }
 
 #[test]
@@ -358,12 +369,12 @@ fn depth_counts_calls_and_preserves_return_targets() {
     assert_eq!(zero.as_bytes(), cli(&args, 0).stdout);
     assert!(!zero.contains("Risk.check"));
     let one = render("1");
-    assert!(one.contains("p1->>p2: check(:amount) → risk"));
+    assert!(one.contains("p1->>p2: Вызвать Risk.check"));
     assert!(!one.contains("p2-->>"));
     let two = render("2");
-    assert_eq!(two.matches("p2-->>p1: return").count(), 2);
-    assert!(two.contains("p1-->>p0: return"));
-    assert!(two.contains("p0-->>caller: return"));
+    assert_eq!(two.matches("p2-->>p1: Вернуть результат").count(), 2);
+    assert!(two.contains("p1-->>p0: Вернуть результат"));
+    assert!(two.contains("p0-->>caller: Вернуть результат"));
     assert_eq!(two, render("100"));
     for value in ["-1", "abc"] {
         cli(&[&args[..], &["--depth", value]].concat(), 2);
@@ -404,10 +415,10 @@ implement B.run {
     let text = d
         .render_implementation_sequence_with_depth("A.run", 50)
         .unwrap();
-    assert_eq!(text.matches("p1->>p0: run()").count(), 2);
+    assert_eq!(text.matches("p1->>p0: Вызвать A.run").count(), 2);
     assert_eq!(text.matches("Рекурсивный вызов").count(), 2);
-    assert_eq!(text.matches("p1-->>p0: return").count(), 2);
-    assert!(!text.contains("break return"));
+    assert_eq!(text.matches("p1-->>p0: Вернуть результат").count(), 2);
+    assert!(!text.contains("break Досрочный возврат"));
 }
 
 #[test]
@@ -429,12 +440,12 @@ fn trace_specializes_each_call_and_preserves_unknown_paths() {
     let create = render("Booking.create", None);
     assert!(create.contains("Db.insert") && !create.contains("Db.replace"));
     assert_eq!(create.matches("participant ").count(), 2);
-    assert!(!create.contains("opt present"));
+    assert!(!create.contains("opt id указан"));
     let edit = render("Booking.edit", None);
     assert!(edit.contains("Db.replace") && !edit.contains("Db.insert"));
     let unknown = render("Booking.write", None);
     assert!(
-        unknown.contains("opt present(:id)")
+        unknown.contains("opt id указан")
             && unknown.contains("Db.insert")
             && unknown.contains("Db.replace")
     );
@@ -463,8 +474,8 @@ fn sequence_trace_flags_and_groups() {
     assert!(service.contains("participant p0 as storefront"));
     assert!(service.contains("participant p1 as gateway"));
     assert!(service.contains("participant p2 as security"));
-    assert!(service.contains("p1->>p2: Risk.check"));
-    assert!(service.contains("opt lt("));
+    assert!(service.contains("p1->>p2: Вызвать Risk.check"));
+    assert!(service.contains("opt 100000 меньше amount"));
     assert!(!render(&["--trace", "--depth", "0"]).contains("Risk.check"));
     for opts in [&["--trace", "--trace"], &["--group-by", "unknown"]] {
         cli(&[&args[..], opts].concat(), 2);
@@ -531,7 +542,7 @@ implement Shop.show {
         )
         .unwrap();
     assert!(view.contains("participant p1 as catalog"));
-    assert_eq!(view.matches("p0->>p1: fetch_product").count(), 1);
+    assert_eq!(view.matches("p0->>p1: Вызвать fetch_product").count(), 1);
     assert!(!view.contains("skipped"));
     let graph = doc
         .render_flowchart(
@@ -583,8 +594,8 @@ implement Flow.decide {
         )
         .unwrap();
     assert!(!view.contains("skipped"));
-    assert!(view.contains("taken") && !view.contains("opt :yes.value"));
-    assert!(view.contains("opt :maybe.value") && view.contains("possible"));
+    assert!(view.contains("taken") && !view.contains("opt yes.value"));
+    assert!(view.contains("opt maybe.value") && view.contains("possible"));
 }
 
 #[test]

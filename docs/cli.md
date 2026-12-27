@@ -94,7 +94,7 @@ forma check examples/contracts/kafka.toml --level implementation
 ## Render
 
 ```text
-forma render INPUT [--view logical|services|integrations|sequence|flowchart] [--scenario NAME | --implement MODULE.OPERATION [--depth N] [--trace]] [--group-by operation|module|service|resource] [--show-operations] [-o PATH]
+forma render INPUT [--view logical|services|integrations|sequence|flowchart] [--scenario NAME | --implement MODULE.OPERATION [--depth N] [--trace]] [--group-by operation|module|service|resource] [--show-operations] [--lang ru|en] [--dict PATH] [-o PATH]
 ```
 
 A single document renders as Markdown with its prose and generated descriptions. A project defaults to `logical`. Output goes to standard output unless `-o` selects a file. Analysis errors prevent output.
@@ -128,6 +128,56 @@ forma render examples/contracts/http.toml --view sequence --implement Antifraud.
 forma render examples/nested.form --view sequence --implement Checkout.submit --depth 2 -o target/nested.md
 ```
 
+### Sequence labels and dictionaries
+
+`--view sequence` supports `--lang ru` (default) and `--lang en` for scenarios, implementations and static traces. Language applies to the Markdown headings, Mermaid labels and table descriptions. Participant identifiers, protocols, code, source locations and diagnostic messages retain their original spelling.
+
+```sh
+forma render examples/sequence.form --view sequence --implement Booking.create --trace --lang en --dict examples/diagrams.toml
+forma render examples/contracts/http.toml --view sequence --scenario own_transfer --lang ru
+```
+
+Without annotations, `let created = Db.insert()` appears as “Вызвать Db.insert” or “Call Db.insert”. The statement stays in the table. [Source comments](language/source.md#sequence-comments) can describe each call separately and add notes.
+
+Supply a partial UTF-8 TOML dictionary using `--dict PATH`. Quote the full operation name, including its package in a project. Paths are relative to the working directory. See the [booking model](../examples/sequence.form) and [dictionary](../examples/diagrams.toml).
+
+```toml
+[ru.operations]
+"bank.stock.Stock.reserve" = "Зарезервировать товар"
+
+[en.operations]
+"bank.stock.Stock.reserve" = "Reserve stock"
+
+[en.templates]
+call = "Request {operation}"
+return = "Send result"
+```
+
+For the selected language, the first available label wins.
+
+1. Step `@label`
+2. Operation name in the dictionary
+3. Operation declaration `@label`
+4. Dictionary template
+5. Built-in template
+
+Templates can omit or rearrange the following placeholders. Unknown templates and invalid placeholders cause a rendering error. Operation labels are literal text.
+
+| Template keys | Available placeholders |
+| --- | --- |
+| `call` | `{operation}` |
+| `return` | None |
+| `prepare` | `{type}` |
+| `calculate` | `{name}` |
+| `assign` | `{name}`, `{value}` |
+| `select`, `update` | `{table}` |
+| `add`, `remove`, `filter`, `sum` | `{list}` |
+| `loop` | `{item}`, `{list}` |
+| `present`, `missing`, `is_null`, `nonempty`, `not` | `{value}` |
+| `eq`, `lt`, `and`, `or` | `{left}`, `{right}` |
+| `variant` | `{value}`, `{variant}` |
+| `function` | `{function}` |
+
 ### Static traces and participant grouping
 
 Use `--trace` with `--implement` to expand all reachable implementations. An explicit `--depth` still caps expansion. The renderer propagates literals, record fields and omitted values through local bindings and positional arguments. It simplifies known `when` conditions and enum matches, stops at a guaranteed return and keeps alternatives when a condition depends on runtime data. Loops stay symbolic. A trace describes possible calls and never invokes a resource.
@@ -145,7 +195,7 @@ Both views accept `--group-by`. In a sequence, the step table retains the full s
 | Group | Diagram participants |
 | --- | --- |
 | `operation` (default) | One per operation, with local steps |
-| `module` | One per module, with operation names on arrows |
+| `module` | One per module, with action labels on arrows |
 | `service` | One per assigned service, falling back to the module for unassigned operations |
 | `resource` | Services and explicitly accessed REST or database resources. The diagram hides calls within one participant. |
 

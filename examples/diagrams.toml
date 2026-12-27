@@ -1,0 +1,15 @@
+[ru.operations]
+"Db.replace" = "Обновить бронирование"
+"Db.insert" = "Сохранить новое бронирование"
+
+[en.operations]
+"Db.replace" = "Update booking"
+"Db.insert" = "Save new booking"
+
+[ru.templates]
+call = "Вызвать {operation}"
+return = "Подтвердить создание"
+
+[en.templates]
+call = "Call {operation}"
+return = "Confirm creation"

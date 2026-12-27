@@ -1,0 +1,27 @@
+module Booking {
+    // @label ru Создать бронирование
+    // @label en Create booking
+    operation create { input { id: long? } output {} }
+}
+
+module Db {
+    // @label ru Создать запись
+    // @label en Create record
+    operation insert { input {} output {} }
+    operation replace { input { id: long? } output {} }
+}
+
+implement Booking.create {
+    // @label ru Бронирование уже существует
+    // @label en Booking already exists
+    when present(:id) {
+        // @note ru Сохранить исходный идентификатор
+        // @note en Keep the original identifier
+        let changed = Db.replace(:id)
+        // @label ru Подтвердить обновление
+        // @label en Confirm update
+        return {}
+    }
+    let created = Db.insert()
+    return {}
+}

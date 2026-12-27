@@ -117,10 +117,26 @@ pub(super) fn parse_with_ranges(
     }
     for (first, last, start, end) in ranges {
         let mut tokens = vec![];
+        let mut comments = Map::new();
         for (i, line) in lines.iter().enumerate().take(last).skip(first) {
             let mut column = 1;
             for m in TOKEN.find_iter(line).map(|m| m.as_str()).chain(["\n"]) {
-                if m.starts_with("//") {
+                if let Some(comment) = m.strip_prefix("//") {
+                    if line.trim_start() == m
+                        && matches!(comment.split_whitespace().next(), Some("@label" | "@note"))
+                    {
+                        comments.insert(
+                            i + 1,
+                            Token {
+                                text: comment.trim().into(),
+                                pos: Pos {
+                                    file: file.into(),
+                                    line: i + 1,
+                                    column,
+                                },
+                            },
+                        );
+                    }
                     continue;
                 }
                 if m == "\n" || !m.trim().is_empty() {
@@ -145,14 +161,26 @@ pub(super) fn parse_with_ranges(
             },
         });
         let mut p = Syntax {
+            comments,
+            annotations: &mut doc.annotations,
             ranges: ranges_out.as_deref_mut(),
             tokens,
             i: 0,
             implementing: false,
         };
         match p.file(&mut doc.imports) {
-            Ok(nodes) => doc.blocks.push(Block { start, end, nodes }),
-            Err((code, msg)) => doc.report(code, &p.tokens[p.i], msg, None),
+            Ok(nodes) => {
+                for c in p.comments.into_values() {
+                    p.annotations
+                        .errors
+                        .push(format!("{}: директива без операции или шага", c.pos));
+                }
+                doc.blocks.push(Block { start, end, nodes });
+            }
+            Err((code, msg)) => {
+                let at = p.tokens[p.i].clone();
+                doc.report(code, &at, msg, None)
+            }
         }
     }
     doc
@@ -160,12 +188,30 @@ pub(super) fn parse_with_ranges(
 
 type Parsed<T> = Result<T, (&'static str, String)>;
 struct Syntax<'a> {
+    comments: Map<usize, Token>,
+    annotations: &'a mut sequence_text::Annotations,
     ranges: Option<&'a mut Ranges>,
     implementing: bool,
     tokens: Vec<Token>,
     i: usize,
 }
 impl Syntax<'_> {
+    // Only the first statement on a line can own preceding directives.
+    fn annotate(&mut self, start: usize, target: &Token, operation: bool) {
+        if self.comments.is_empty() || (start > 0 && self.tokens[start - 1].s() != "\n") {
+            return;
+        }
+        let mut line = self.tokens[start].pos.line;
+        let mut group = vec![];
+        while let Some(c) = self.comments.remove(&(line - 1)) {
+            group.push(c);
+            line -= 1;
+        }
+        for c in group.into_iter().rev() {
+            self.annotations.add(&target.pos, operation, c);
+        }
+    }
+
     fn record(&mut self, name: &Token, start: usize) {
         if let Some(ranges) = &mut self.ranges {
             ranges.insert(
@@ -391,8 +437,10 @@ impl Syntax<'_> {
         Ok(items)
     }
     fn operation(&mut self) -> Parsed<Operation> {
+        let start = self.i;
         self.want("operation")?;
         let name = self.id()?;
+        self.annotate(start, &name, true);
         let signature = if self.s() == "{" {
             self.open()?;
             self.want("input")?;
@@ -417,13 +465,19 @@ impl Syntax<'_> {
     }
     fn scenario_step(&mut self) -> Parsed<ScenarioStep> {
         use ScenarioStep as S;
+        let start = self.i;
         if self.eat("call") {
-            return Ok(S::Draft(self.target()?));
+            let target = self.target()?;
+            self.annotate(start, &target.module, false);
+            return Ok(S::Draft(target));
         }
         if self.eat("match") {
             let r = self.reference()?;
+            self.annotate(start, &r.root, false);
             let arms = self.items(|p| {
+                let at = p.i;
                 let variant = p.id()?;
+                p.annotate(at, &variant, false);
                 p.want("=")?;
                 p.want(">")?;
                 Ok((variant, p.items(Self::scenario_step)?))
@@ -432,6 +486,7 @@ impl Syntax<'_> {
         }
         self.want("let")?;
         let name = self.id()?;
+        self.annotate(start, &name, false);
         self.want("=")?;
         if self.tokens.get(self.i + 1).is_some_and(|t| t.s() == ".") {
             let target = self.target()?;
@@ -685,11 +740,15 @@ impl Syntax<'_> {
         })
     }
     fn step(&mut self) -> Parsed<Node> {
+        let start = self.i;
         if self.implementing && self.s() == "match" {
             let name = self.take();
             let r = self.reference()?;
+            self.annotate(start, &r.root, false);
             let arms = self.items(|p| {
+                let at = p.i;
                 let choice = p.id()?;
+                p.annotate(at, &choice, false);
                 p.want("=")?;
                 p.want(">")?;
                 Ok((choice, p.items(Self::step)?))
@@ -701,6 +760,7 @@ impl Syntax<'_> {
         }
         if self.implementing && self.s() == "return" {
             let name = self.take();
+            self.annotate(start, &name, false);
             return Ok(Node {
                 name,
                 kind: Return(Box::new(self.object(None)?)),
@@ -795,6 +855,9 @@ impl Syntax<'_> {
                 Update(Box::new(self.access(table, column)?), value)
             }
         };
+        if self.implementing {
+            self.annotate(start, &name, false);
+        }
         Ok(Node { name, kind })
     }
     fn access(&mut self, table: Token, column: Token) -> Parsed<Access> {

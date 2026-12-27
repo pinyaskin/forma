@@ -20,9 +20,10 @@ forma render examples/contracts/http.toml --view sequence --implement Antifraud.
 forma render examples/nested.form --view sequence --implement Checkout.submit --depth 2 -o target/nested.md
 forma render examples/trace.form --view flowchart --implement Booking.create --trace --group-by module -o target/booking.md
 forma render examples/trace.form --view sequence --implement Booking.create --trace --group-by module
+forma render examples/sequence.form --view sequence --implement Booking.create --trace --lang en --dict examples/diagrams.toml
 ```
 
-Open `target/transfer.md` in a Markdown viewer with Mermaid support. The diagram shows when a transfer reaches the ledger. Diagnostics and generated descriptions are in Russian.
+Open `target/transfer.md` in a Markdown viewer with Mermaid support. The diagram shows when a transfer reaches the ledger. Sequence documents default to Russian. Use `--lang en` for English. See [sequence labels and dictionaries](docs/cli.md#sequence-labels-and-dictionaries) for custom actions and notes. Diagnostics remain in Russian.
 
 ## Create a schema interactively
 

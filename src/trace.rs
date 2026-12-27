@@ -37,6 +37,13 @@ pub(crate) enum Expansion<'a> {
     Recursive,
     Body(Vec<Step<'a>>),
 }
+#[derive(Clone, Copy)]
+pub(crate) enum ResourceAction {
+    Call,
+    Select,
+    Update,
+}
+
 pub(crate) enum Step<'a> {
     Call(
         &'a CallSite,
@@ -44,7 +51,7 @@ pub(crate) enum Step<'a> {
         Option<(&'a Token, &'a [Expr])>,
         Expansion<'a>,
     ),
-    Resource(&'a Token, &'a Token, &'static str),
+    Resource(&'a Token, &'a Token, ResourceAction, Option<&'a Token>),
     Local(&'a Node),
     Binding(&'a Token, &'a Expr),
     Match(&'a Ref, Vec<(&'a Token, Vec<Step<'a>>)>),
@@ -147,7 +154,9 @@ impl<'a> Walker<'a> {
                     out.push(Step::Match(r, choices));
                 }
                 S::Let(name, value) => {
+                    let start = out.len();
                     self.resource_expr(value, &mut out, &Facts::default());
+                    Self::mark_resource(&mut out[start..], name);
                     out.push(Step::Binding(name, value));
                 }
                 S::Draft(t) => out.push(Step::Call(self.site(t)?, t, None, Expansion::Leaf)),
@@ -166,20 +175,27 @@ impl<'a> Walker<'a> {
         }
         Ok(out)
     }
-    fn resource(&self, member: &'a Token, out: &mut Vec<Step<'a>>, action: &'static str) {
+    // When grouping hides the local statement, its first resource edge carries the description.
+    fn mark_resource(steps: &mut [Step<'a>], name: &'a Token) {
+        if let Some(Step::Resource(_, _, _, anchor)) = steps.first_mut() {
+            *anchor = Some(name)
+        }
+    }
+
+    fn resource(&self, member: &'a Token, out: &mut Vec<Step<'a>>, action: ResourceAction) {
         let Some(target) = self.index.uses.get(member) else {
             return;
         };
         let Some(&resource) = self.resources.get(target) else {
             return;
         };
-        out.push(Step::Resource(resource, member, action));
+        out.push(Step::Resource(resource, member, action, None));
     }
 
     fn resource_expr(&self, expr: &'a Expr, out: &mut Vec<Step<'a>>, facts: &Facts) {
         match expr {
-            Expr::Call(t, ..) => self.resource(t, out, ""),
-            Expr::Select(a) => self.resource(&a.table, out, "select "),
+            Expr::Call(t, ..) => self.resource(t, out, ResourceAction::Call),
+            Expr::Select(a) => self.resource(&a.table, out, ResourceAction::Select),
             Expr::Array(args) | Expr::Function(_, args, _) => {
                 for e in args {
                     self.resource_expr(e, out, facts);
@@ -208,7 +224,7 @@ impl<'a> Walker<'a> {
                     self.resource_expr(e, out, facts);
                 }
             }
-            Update(a, _) => self.resource(&a.table, out, "update "),
+            Update(a, _) => self.resource(&a.table, out, ResourceAction::Update),
             _ => (),
         }
     }
@@ -253,7 +269,11 @@ impl<'a> Walker<'a> {
     ) -> Result<bool, String> {
         for node in body {
             if !self.resources.is_empty() {
+                let start = out.len();
                 self.resource_steps(&node.kind, out, &facts);
+                if matches!(node.kind, Let(_) | Update(..)) {
+                    Self::mark_resource(&mut out[start..], &node.name);
+                }
             }
             match &node.kind {
                 Invoke(t, args) => {
