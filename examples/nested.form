@@ -1,0 +1,61 @@
+module Checkout {
+    operation submit {
+        input { amount: long }
+        output { accepted: bool }
+    }
+}
+
+module Payments {
+    operation authorize {
+        input { amount: long }
+        output { approved: bool }
+    }
+}
+
+module Risk {
+    operation check {
+        input { amount: long }
+        output { allowed: bool }
+    }
+}
+
+implement Checkout.submit {
+    let payment = Payments.authorize(:amount)
+    return { accepted = :payment.approved }
+}
+
+implement Payments.authorize {
+    let risk = Risk.check(:amount)
+    return { approved = :risk.allowed }
+}
+
+implement Risk.check {
+    when :amount > 100000 {
+        return { allowed = false }
+    }
+    return { allowed = true }
+}
+
+service storefront {
+    owner checkout_team
+    implements Checkout
+}
+
+service gateway {
+    owner payments_team
+    implements Payments
+}
+
+service security {
+    owner risk_team
+    implements Risk
+}
+
+contract Payments.authorize {
+    http POST "/authorizations"
+    response 200
+}
+
+contract Risk.check {
+    grpc "/risk.Risk/Check"
+}

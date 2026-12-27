@@ -16,6 +16,8 @@ Install [Rust and Cargo](https://rustup.rs/) with support for Rust 2024. Run the
 cargo install --path . --locked
 forma check examples/contracts/http.toml --level deployment --strict
 forma render examples/contracts/http.toml --view sequence --scenario own_transfer -o target/transfer.md
+forma render examples/contracts/http.toml --view sequence --implement Antifraud.check -o target/check.md
+forma render examples/nested.form --view sequence --implement Checkout.submit --depth 2 -o target/nested.md
 ```
 
 Open `target/transfer.md` in a Markdown viewer with Mermaid support. The diagram shows when a transfer reaches the ledger. Diagnostics and generated descriptions are in Russian.

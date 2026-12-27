@@ -222,7 +222,13 @@ fn output_type_and_early_return() {
 #[test]
 fn match_must_return_on_every_path() {
     let s = "implement Ledger.transfer {\nlet verdict = Antifraud.check(:order)\nmatch :verdict.decision {\napproved => { return { result = booked } }\nrejected => { return { result = declined } }\n}\n}";
-    ok(s);
+    let text = ok(s)
+        .render_implementation_sequence("Ledger.transfer")
+        .unwrap();
+    assert!(text.contains("p0->>p1: check(:order) → verdict"));
+    assert!(text.contains("alt :verdict.decision = approved"));
+    assert!(text.contains("else :verdict.decision = rejected"));
+    assert_eq!(text.matches("p0-->>caller: return").count(), 2);
     error(&s.replace("return { result = booked }", ""), "E202");
     error(&s.replace("approved =>", "typo =>"), "E101");
     error(&s.replace("result = declined", "result = approved"), "E101");
@@ -303,4 +309,13 @@ fn only_one_contract_and_body_across_packages() {
     assert!(d.diagnostics.iter().all(|e| e.code == "E102"
         && e.pos.file.ends_with("b.form")
         && e.related[0].file.ends_with("a.form")));
+}
+
+#[test]
+fn implementation_sequence_marks_early_return() {
+    let text = snapshot(HTTP)
+        .render_implementation_sequence("Antifraud.check")
+        .unwrap();
+    assert!(text.contains("opt lt(100000, :order.amount)\n        break return"));
+    assert!(text.contains("return { decision = rejected }\n        end\n    end\n    p0-->>caller: return { decision = approved }"));
 }

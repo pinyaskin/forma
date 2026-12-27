@@ -6,7 +6,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations|sequence] [--scenario имя] [-o путь] | refs файл имя | diff файл файл [--fail-on-breaking]";
+const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations|sequence] [--scenario имя | --implement модуль.операция [--depth N]] [-o путь] | refs файл имя | diff файл файл [--fail-on-breaking]";
 fn save(input: &str, output: &str, text: &str) -> io::Result<()> {
     let path = Path::new(output);
     if path.try_exists()? && same_file::is_same_file(input, path)? {
@@ -78,20 +78,36 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
         }
         flags.drain(i..i + 2);
     }
-    let scenario = if mode == "sequence" {
-        let Some(i) = flags.iter().position(|s| *s == "--scenario") else {
-            return Err("Для --view sequence укажите --scenario имя".into());
+    let sequence = if mode == "sequence" {
+        let Some(i) = flags
+            .iter()
+            .position(|s| matches!(*s, "--scenario" | "--implement"))
+        else {
+            return Err(
+                "Для --view sequence укажите --scenario имя или --implement модуль.операция".into(),
+            );
         };
         let name = flags
             .get(i + 1)
             .copied()
             .filter(|s| !s.is_empty() && !s.starts_with('-'))
             .ok_or(USAGE)?;
+        let option = flags[i];
         flags.drain(i..i + 2);
-        Some(name)
+        Some((option, name))
     } else {
         None
     };
+    let mut depth = 0;
+    if matches!(sequence, Some(("--implement", _)))
+        && let Some(i) = flags.iter().position(|s| *s == "--depth")
+    {
+        depth = flags
+            .get(i + 1)
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or("Для --depth укажите целое неотрицательное число")?;
+        flags.drain(i..i + 2);
+    }
     let opts = flags.as_slice();
     let valid = match cmd {
         "check" => matches!(
@@ -168,7 +184,13 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
                 "logical" => doc.render_logical()?,
                 "services" => doc.render_services()?,
                 "integrations" => doc.render_integrations()?,
-                "sequence" => doc.render_sequence(scenario.ok_or(USAGE)?)?,
+                "sequence" => match sequence {
+                    Some(("--implement", name)) => {
+                        doc.render_implementation_sequence_with_depth(name, depth)?
+                    }
+                    Some(("--scenario", name)) => doc.render_sequence(name)?,
+                    _ => return Err(USAGE.into()),
+                },
                 _ => doc.render()?,
             };
             if opts.is_empty() {

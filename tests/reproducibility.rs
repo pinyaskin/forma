@@ -275,3 +275,137 @@ fn scenario_selection_is_explicit_and_file_safe() {
     );
     assert_eq!(fs::read_to_string(src).unwrap(), "scenario example {}");
 }
+
+#[test]
+fn implementation_sequence_is_scoped_to_one_body() {
+    let output = cli(
+        &[
+            "render",
+            FIXTURE,
+            "--view",
+            "sequence",
+            "--implement",
+            "Orders.submit",
+        ],
+        0,
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        text,
+        document(Path::new(REVERSED))
+            .render_implementation_sequence("bank.orders.Orders.submit")
+            .unwrap()
+    );
+    assert_eq!(
+        text.matches("p0->>p1: reserve(:id) → first · HTTP").count(),
+        1
+    );
+    assert!(text.contains("bank.orders.warehouse"));
+    assert!(!text.contains("retry"));
+    assert!(!text.contains("release"));
+    cli(
+        &[
+            "render",
+            FIXTURE,
+            "--view",
+            "sequence",
+            "--implement",
+            "Orders.submit",
+            "--scenario",
+            "checkout",
+        ],
+        2,
+    );
+    assert!(
+        document(Path::new(FIXTURE))
+            .render_implementation_sequence("Stock.reserve")
+            .is_err()
+    );
+}
+
+#[test]
+fn implementation_sequence_preserves_local_steps_and_loops() {
+    let d = compile(
+        "loop.form",
+        r#"module Batch { operation run { input { ids: list[long] } output {} } }
+implement Batch.run {
+    when :ids is not empty {
+        for each id in :ids {
+            let copy = :id
+        }
+    }
+}"#,
+    );
+    assert!(d.valid(), "{:?}", d.diagnostics);
+    let text = d.render_implementation_sequence("Batch.run").unwrap();
+    assert!(text.contains("opt :ids is not empty\n        loop for each id in :ids\n            Note over p0: let copy = :id\n        end\n    end"));
+}
+
+#[test]
+fn depth_counts_calls_and_preserves_return_targets() {
+    let args = [
+        "render",
+        "examples/nested.form",
+        "--view",
+        "sequence",
+        "--implement",
+        "Checkout.submit",
+    ];
+    let render = |depth| {
+        String::from_utf8(cli(&[&args[..], &["--depth", depth]].concat(), 0).stdout).unwrap()
+    };
+    let zero = render("0");
+    assert_eq!(zero.as_bytes(), cli(&args, 0).stdout);
+    assert!(!zero.contains("Risk.check"));
+    let one = render("1");
+    assert!(one.contains("p1->>p2: check(:amount) → risk"));
+    assert!(!one.contains("p2-->>"));
+    let two = render("2");
+    assert_eq!(two.matches("p2-->>p1: return").count(), 2);
+    assert!(two.contains("p1-->>p0: return"));
+    assert!(two.contains("p0-->>caller: return"));
+    assert_eq!(two, render("100"));
+    for value in ["-1", "abc"] {
+        cli(&[&args[..], &["--depth", value]].concat(), 2);
+    }
+    cli(
+        &[
+            "render",
+            FIXTURE,
+            "--view",
+            "sequence",
+            "--scenario",
+            "checkout",
+            "--depth",
+            "1",
+        ],
+        2,
+    );
+}
+
+#[test]
+fn expansion_stops_only_on_the_active_path() {
+    let d = compile(
+        "cycle.form",
+        r#"module A { operation run { input {} output {} } }
+module B { operation run { input {} output {} } }
+implement A.run {
+    when true {
+        let first = B.run()
+    }
+    let second = B.run()
+}
+implement B.run {
+    let again = A.run()
+    return {}
+}"#,
+    );
+    assert!(d.valid(), "{:?}", d.diagnostics);
+    let text = d
+        .render_implementation_sequence_with_depth("A.run", 50)
+        .unwrap();
+    assert_eq!(text.matches("p1->>p0: run()").count(), 2);
+    assert_eq!(text.matches("Рекурсивный вызов").count(), 2);
+    assert_eq!(text.matches("p1-->>p0: return").count(), 2);
+    assert!(!text.contains("break return"));
+}

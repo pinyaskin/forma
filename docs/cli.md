@@ -94,7 +94,7 @@ forma check examples/contracts/kafka.toml --level implementation
 ## Render
 
 ```text
-forma render INPUT [--view logical|services|integrations|sequence] [--scenario NAME] [-o PATH]
+forma render INPUT [--view logical|services|integrations|sequence] [--scenario NAME | --implement MODULE.OPERATION [--depth N]] [-o PATH]
 ```
 
 A single document renders as Markdown with its prose and generated descriptions. A project defaults to `logical`. Output goes to standard output unless `-o` selects a file. Analysis errors prevent output.
@@ -104,13 +104,19 @@ A single document renders as Markdown with its prose and generated descriptions.
 | `logical` | Modules, operations, call graph and scenario branches |
 | `services` | Owners, module placement and service boundaries |
 | `integrations` | Transport bindings and guarantees |
-| `sequence` | Ordered calls and branches for one scenario |
+| `sequence` | Ordered steps of one scenario or operation implementation |
 
-The sequence view requires `--scenario`. Use a unique short name or a fully qualified name.
+Choose one source for the sequence diagram.
+
+- `--scenario NAME` follows one scenario. Use its unique short name or fully qualified name.
+- `--implement MODULE.OPERATION` follows one implementation. Qualify the module with its package if the name is ambiguous. The diagram shows local changes, calls, conditions, loops and returns. Nested returns use Mermaid `break` blocks. By default, called operations appear as participants without expanding their implementations.
+- Add `--depth N` to `--implement` to expand up to N additional levels. Zero shows only the selected body. One also shows direct callees. Two includes their callees. Conditions and loops do not consume depth. Calls without an implementation remain visible. A recursive call is marked and stops expansion along that path. Repeated calls expand independently.
 
 ```sh
 forma render examples/contracts/kafka.toml --view integrations
 forma render examples/contracts/http.toml --view sequence --scenario bank.architecture.own_transfer
+forma render examples/contracts/http.toml --view sequence --implement Antifraud.check -o target/check.md
+forma render examples/nested.form --view sequence --implement Checkout.submit --depth 2 -o target/nested.md
 ```
 
 ## Find references
