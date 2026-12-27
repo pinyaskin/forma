@@ -1,4 +1,5 @@
 use super::*;
+mod flowchart;
 mod integrations;
 mod logical;
 mod sequence;

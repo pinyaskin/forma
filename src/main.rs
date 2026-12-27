@@ -1,4 +1,4 @@
-use forma::{Document, compare, compile};
+use forma::{DiagramOptions, Document, Entry, GroupBy, compare, compile};
 mod editor;
 use std::{
     env, fs,
@@ -6,7 +6,7 @@ use std::{
     path::Path,
     process::ExitCode,
 };
-const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations|sequence] [--scenario имя | --implement модуль.операция [--depth N]] [-o путь] | refs файл имя | diff файл файл [--fail-on-breaking]";
+const USAGE: &str = "forma check файл [--level logical|deployment|implementation] [--json] [--strict] | render файл [--view logical|services|integrations|sequence|flowchart] [--scenario имя | --implement модуль.операция [--depth N] [--trace]] [--group-by operation|module|service|resource] [--show-operations] [-o путь] | refs файл имя | diff файл файл [--fail-on-breaking]";
 fn save(input: &str, output: &str, text: &str) -> io::Result<()> {
     let path = Path::new(output);
     if path.try_exists()? && same_file::is_same_file(input, path)? {
@@ -71,22 +71,22 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
         if !matches!(
             (cmd, mode),
             (_, "logical")
-                | ("render", "services" | "integrations" | "sequence")
+                | (
+                    "render",
+                    "services" | "integrations" | "sequence" | "flowchart"
+                )
                 | ("check", "deployment" | "implementation")
         ) {
             return Err(USAGE.into());
         }
         flags.drain(i..i + 2);
     }
-    let sequence = if mode == "sequence" {
-        let Some(i) = flags
+    let diagram = matches!(mode, "sequence" | "flowchart");
+    let entry = if diagram
+        && let Some(i) = flags
             .iter()
             .position(|s| matches!(*s, "--scenario" | "--implement"))
-        else {
-            return Err(
-                "Для --view sequence укажите --scenario имя или --implement модуль.операция".into(),
-            );
-        };
+    {
         let name = flags
             .get(i + 1)
             .copied()
@@ -94,18 +94,56 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
             .ok_or(USAGE)?;
         let option = flags[i];
         flags.drain(i..i + 2);
-        Some((option, name))
+        Some(if option == "--implement" {
+            Entry::Implementation(name)
+        } else {
+            Entry::Scenario(name)
+        })
     } else {
         None
     };
-    let mut depth = 0;
-    if matches!(sequence, Some(("--implement", _)))
+    if mode == "sequence" && entry.is_none() {
+        return Err(
+            "Для --view sequence укажите --scenario имя или --implement модуль.операция".into(),
+        );
+    }
+    let mut show_operations = false;
+    if mode == "flowchart"
+        && let Some(i) = flags.iter().position(|s| *s == "--show-operations")
+    {
+        flags.remove(i);
+        show_operations = true;
+    }
+    let mut options = DiagramOptions::default();
+    if diagram && let Some(i) = flags.iter().position(|s| *s == "--group-by") {
+        options.group_by = match flags.get(i + 1).copied() {
+            Some("operation") => GroupBy::Operation,
+            Some("module") => GroupBy::Module,
+            Some("service") => GroupBy::Service,
+            Some("resource") => GroupBy::Resource,
+            _ => {
+                return Err(
+                    "Для --group-by укажите operation, module, service или resource".into(),
+                );
+            }
+        };
+        flags.drain(i..i + 2);
+    }
+    if matches!(entry, Some(Entry::Implementation(_)))
+        && let Some(i) = flags.iter().position(|s| *s == "--trace")
+    {
+        options.trace = true;
+        flags.remove(i);
+    }
+    if matches!(entry, Some(Entry::Implementation(_)))
         && let Some(i) = flags.iter().position(|s| *s == "--depth")
     {
-        depth = flags
-            .get(i + 1)
-            .and_then(|s| s.parse::<usize>().ok())
-            .ok_or("Для --depth укажите целое неотрицательное число")?;
+        options.depth = Some(
+            flags
+                .get(i + 1)
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or("Для --depth укажите целое неотрицательное число")?,
+        );
         flags.drain(i..i + 2);
     }
     let opts = flags.as_slice();
@@ -184,11 +222,16 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
                 "logical" => doc.render_logical()?,
                 "services" => doc.render_services()?,
                 "integrations" => doc.render_integrations()?,
-                "sequence" => match sequence {
-                    Some(("--implement", name)) => {
-                        doc.render_implementation_sequence_with_depth(name, depth)?
+                "flowchart" => {
+                    doc.render_flowchart_with_operations(entry, options, show_operations)?
+                }
+                "sequence" => match entry {
+                    Some(Entry::Implementation(name)) => {
+                        doc.render_implementation_sequence_with_options(name, options)?
                     }
-                    Some(("--scenario", name)) => doc.render_sequence(name)?,
+                    Some(Entry::Scenario(name)) => {
+                        doc.render_grouped_sequence(name, options.group_by)?
+                    }
                     _ => return Err(USAGE.into()),
                 },
                 _ => doc.render()?,

@@ -94,7 +94,7 @@ forma check examples/contracts/kafka.toml --level implementation
 ## Render
 
 ```text
-forma render INPUT [--view logical|services|integrations|sequence] [--scenario NAME | --implement MODULE.OPERATION [--depth N]] [-o PATH]
+forma render INPUT [--view logical|services|integrations|sequence|flowchart] [--scenario NAME | --implement MODULE.OPERATION [--depth N] [--trace]] [--group-by operation|module|service|resource] [--show-operations] [-o PATH]
 ```
 
 A single document renders as Markdown with its prose and generated descriptions. A project defaults to `logical`. Output goes to standard output unless `-o` selects a file. Analysis errors prevent output.
@@ -104,9 +104,18 @@ A single document renders as Markdown with its prose and generated descriptions.
 | `logical` | Modules, operations, call graph and scenario branches |
 | `services` | Owners, module placement and service boundaries |
 | `integrations` | Transport bindings and guarantees |
+| `flowchart` | Directed dependencies across the whole document or a selected entry point |
 | `sequence` | Ordered steps of one scenario or operation implementation |
 
-Choose one source for the sequence diagram.
+A sequence requires one source. A flowchart accepts the same sources. Omit the source for a system overview including all declared operations and calls from scenarios and implementations. Each arrow points from caller to callee. Repeated edges collapse into one. Grouped views hide calls within a group but keep their outgoing dependencies. The selected entry has a heavier border.
+
+Use `--show-operations` with `--view flowchart` to label each arrow with the distinct operations called on its target. Names are sorted alphabetically. The list can include mutually exclusive branches. Service labels include the module name. Resource edges show endpoint names or table actions.
+
+```sh
+forma render examples/trace.form --view flowchart --group-by module
+forma render examples/trace.form --view flowchart --implement Booking.create --trace --group-by module --show-operations
+forma render examples/contracts/http.toml --view flowchart --scenario own_transfer --group-by service
+```
 
 - `--scenario NAME` follows one scenario. Use its unique short name or fully qualified name.
 - `--implement MODULE.OPERATION` follows one implementation. Qualify the module with its package if the name is ambiguous. The diagram shows local changes, calls, conditions, loops and returns. Nested returns use Mermaid `break` blocks. By default, called operations appear as participants without expanding their implementations.
@@ -118,6 +127,27 @@ forma render examples/contracts/http.toml --view sequence --scenario bank.archit
 forma render examples/contracts/http.toml --view sequence --implement Antifraud.check -o target/check.md
 forma render examples/nested.form --view sequence --implement Checkout.submit --depth 2 -o target/nested.md
 ```
+
+### Static traces and participant grouping
+
+Use `--trace` with `--implement` to expand all reachable implementations. An explicit `--depth` still caps expansion. The renderer propagates literals, record fields and omitted values through local bindings and positional arguments. It simplifies known `when` conditions and enum matches, stops at a guaranteed return and keeps alternatives when a condition depends on runtime data. Loops stay symbolic. A trace describes possible calls and never invokes a resource.
+
+```sh
+forma render examples/trace.form --view sequence --implement Booking.create --trace --group-by module
+forma render examples/trace.form --view sequence --implement Booking.edit --trace --group-by module
+forma render examples/trace.form --view sequence --implement Booking.write --trace --group-by module
+```
+
+In [this example](../examples/trace.form), creation reaches only `Db.insert`. Editing passes zero, which is present, so it reaches only `Db.replace`. Starting directly at `Booking.write` leaves the ID unknown and shows both alternatives.
+
+Both views accept `--group-by`. In a sequence, the step table retains the full statements and source locations. Grouping alone keeps the existing expansion depth.
+
+| Group | Diagram participants |
+| --- | --- |
+| `operation` (default) | One per operation, with local steps |
+| `module` | One per module, with operation names on arrows |
+| `service` | One per assigned service, falling back to the module for unassigned operations |
+| `resource` | Services and explicitly accessed REST or database resources. The diagram hides calls within one participant. |
 
 ## Find references
 

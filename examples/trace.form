@@ -1,0 +1,37 @@
+entity Slot {
+    id: long?
+}
+
+module Booking {
+    operation create { input {} output {} }
+    operation edit { input {} output {} }
+    operation write { input { slot: Slot } output {} }
+    operation save { input { id: long? } output {} }
+}
+
+module Db {
+    operation insert { input {} output {} }
+    operation replace { input {} output {} }
+}
+
+implement Booking.create {
+    let slot = Slot {}
+    let result = Booking.write(:slot)
+}
+
+implement Booking.edit {
+    let slot = Slot { id = 0 }
+    let result = Booking.write(:slot)
+}
+
+implement Booking.write {
+    let result = Booking.save(:slot.id)
+}
+
+implement Booking.save {
+    when present(:id) {
+        let changed = Db.replace()
+        return {}
+    }
+    let created = Db.insert()
+}

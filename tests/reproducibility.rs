@@ -409,3 +409,322 @@ implement B.run {
     assert_eq!(text.matches("p1-->>p0: return").count(), 2);
     assert!(!text.contains("break return"));
 }
+
+#[test]
+fn trace_specializes_each_call_and_preserves_unknown_paths() {
+    use forma::{GroupBy, SequenceOptions};
+    let doc = compile("trace.form", include_str!("../examples/trace.form"));
+    assert!(doc.valid(), "{:?}", doc.diagnostics);
+    let render = |op, depth| {
+        doc.render_implementation_sequence_with_options(
+            op,
+            SequenceOptions {
+                trace: true,
+                depth,
+                group_by: GroupBy::Module,
+            },
+        )
+        .unwrap()
+    };
+    let create = render("Booking.create", None);
+    assert!(create.contains("Db.insert") && !create.contains("Db.replace"));
+    assert_eq!(create.matches("participant ").count(), 2);
+    assert!(!create.contains("opt present"));
+    let edit = render("Booking.edit", None);
+    assert!(edit.contains("Db.replace") && !edit.contains("Db.insert"));
+    let unknown = render("Booking.write", None);
+    assert!(
+        unknown.contains("opt present(:id)")
+            && unknown.contains("Db.insert")
+            && unknown.contains("Db.replace")
+    );
+    assert!(!render("Booking.create", Some(0)).contains("Booking.save"));
+    assert!(
+        doc.render_implementation_sequence_with_depth("Booking.create", 2)
+            .unwrap()
+            .contains("Db.replace")
+    );
+}
+
+#[test]
+fn sequence_trace_flags_and_groups() {
+    let args = [
+        "render",
+        "examples/nested.form",
+        "--view",
+        "sequence",
+        "--implement",
+        "Checkout.submit",
+    ];
+    let render =
+        |opts: &[&str]| String::from_utf8(cli(&[&args[..], opts].concat(), 0).stdout).unwrap();
+    assert_eq!(render(&[]), render(&["--group-by", "operation"]));
+    let service = render(&["--trace", "--group-by", "service"]);
+    assert!(service.contains("participant p0 as storefront"));
+    assert!(service.contains("participant p1 as gateway"));
+    assert!(service.contains("participant p2 as security"));
+    assert!(service.contains("p1->>p2: Risk.check"));
+    assert!(service.contains("opt lt("));
+    assert!(!render(&["--trace", "--depth", "0"]).contains("Risk.check"));
+    for opts in [&["--trace", "--trace"], &["--group-by", "unknown"]] {
+        cli(&[&args[..], opts].concat(), 2);
+    }
+    cli(
+        &[
+            "render",
+            FIXTURE,
+            "--view",
+            "sequence",
+            "--scenario",
+            "checkout",
+            "--group-by",
+            "module",
+        ],
+        0,
+    );
+    cli(
+        &[
+            "render",
+            FIXTURE,
+            "--view",
+            "sequence",
+            "--scenario",
+            "checkout",
+            "--trace",
+        ],
+        2,
+    );
+}
+
+#[test]
+fn grouped_resources_follow_resolved_endpoint_calls() {
+    use forma::{GroupBy, SequenceOptions};
+    let doc = compile(
+        "test.form",
+        r#"
+resource catalog: rest {
+    GET "/products/{id}" as fetch_product {
+        input { id: string from path }
+        response 200 { name: string }
+    }
+}
+module Shop {
+    operation show { input { id: string } output {} }
+}
+implement Shop.show {
+    let result = attempt(fetch_product(:id))
+    when false {
+        let skipped = attempt(fetch_product(:id))
+    }
+}
+"#,
+    );
+    assert!(doc.valid(), "{:?}", doc.diagnostics);
+    let view = doc
+        .render_implementation_sequence_with_options(
+            "Shop.show",
+            SequenceOptions {
+                trace: true,
+                depth: None,
+                group_by: GroupBy::Resource,
+            },
+        )
+        .unwrap();
+    assert!(view.contains("participant p1 as catalog"));
+    assert_eq!(view.matches("p0->>p1: fetch_product").count(), 1);
+    assert!(!view.contains("skipped"));
+    let graph = doc
+        .render_flowchart(
+            Some(forma::Entry::Implementation("Shop.show")),
+            SequenceOptions {
+                trace: true,
+                depth: None,
+                group_by: GroupBy::Resource,
+            },
+        )
+        .unwrap();
+    assert!(graph.contains("catalog") && graph.contains("Shop"));
+    assert_eq!(graph.matches(" --> ").count(), 1);
+}
+
+#[test]
+fn trace_keeps_sibling_calls_independent_and_does_not_guess_returns() {
+    use forma::SequenceOptions;
+    let doc = compile(
+        "calls.form",
+        r#"
+module Flow {
+    operation run { input { flag: bool } output {} }
+    operation decide { input { flag: bool } output { value: bool } }
+    operation emit { input {} output {} }
+}
+implement Flow.run {
+    let no = Flow.decide(false)
+    when :no.value { let skipped = Flow.emit() }
+    let yes = Flow.decide(true)
+    when :yes.value { let taken = Flow.emit() }
+    let maybe = Flow.decide(:flag)
+    when :maybe.value { let possible = Flow.emit() }
+}
+implement Flow.decide {
+    when :flag { return { value = true } }
+    return { value = false }
+}
+"#,
+    );
+    assert!(doc.valid(), "{:?}", doc.diagnostics);
+    let view = doc
+        .render_implementation_sequence_with_options(
+            "Flow.run",
+            SequenceOptions {
+                trace: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!view.contains("skipped"));
+    assert!(view.contains("taken") && !view.contains("opt :yes.value"));
+    assert!(view.contains("opt :maybe.value") && view.contains("possible"));
+}
+
+#[test]
+fn flowchart_projects_the_same_reachable_calls_as_sequence() {
+    let base = [
+        "render",
+        "examples/trace.form",
+        "--view",
+        "flowchart",
+        "--implement",
+        "Booking.create",
+    ];
+    let render =
+        |extra: &[&str]| String::from_utf8(cli(&[&base[..], extra].concat(), 0).stdout).unwrap();
+    let graph = render(&["--trace"]);
+    assert!(graph.contains("flowchart LR") && !graph.contains("sequenceDiagram"));
+    assert!(graph.contains("Db.insert") && !graph.contains("Db.replace"));
+    assert!(render(&["--depth", "2"]).contains("Db.replace"));
+    assert!(!render(&["--trace", "--depth", "0"]).contains("Booking.save"));
+    let modules = render(&["--trace", "--group-by", "module"]);
+    assert!(modules.contains("n0[\"Booking\"]") && modules.contains("n1[\"Db\"]"));
+    assert_eq!(modules.matches(" --> ").count(), 1);
+    assert!(modules.contains("n0 --> n1"));
+    cli(&[&base[..], &["--scenario", "other"]].concat(), 2);
+}
+
+#[test]
+fn flowchart_supports_whole_documents_and_scenario_selection() {
+    let all = ["render", "examples/trace.form", "--view", "flowchart"];
+    let graph = String::from_utf8(cli(&all, 0).stdout).unwrap();
+    assert!(graph.contains("Booking.create") && graph.contains("Booking.edit"));
+    assert!(graph.contains("Db.insert") && graph.contains("Db.replace"));
+    cli(&[&all[..], &["--trace"]].concat(), 2);
+    let selected = String::from_utf8(
+        cli(
+            &[
+                "render",
+                FIXTURE,
+                "--view",
+                "flowchart",
+                "--scenario",
+                "checkout",
+                "--group-by",
+                "module",
+            ],
+            0,
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert!(selected.contains("bank.orders.Orders") && selected.contains("bank.stock.Stock"));
+    assert_eq!(selected.matches(" --> ").count(), 1);
+}
+
+#[test]
+fn flowchart_deduplicates_directed_edges_across_branches_and_recursion() {
+    let doc = compile(
+        "loop.form",
+        r#"
+module A {
+    operation start { input {} output {} }
+}
+module B {
+    operation nested { input {} output {} }
+}
+implement A.start {
+    let first = B.nested()
+    let second = B.nested()
+}
+implement B.nested {
+    let again = A.start()
+}
+"#,
+    );
+    assert!(doc.valid(), "{:?}", doc.diagnostics);
+    let g = doc
+        .render_flowchart(
+            Some(forma::Entry::Implementation("A.start")),
+            forma::DiagramOptions {
+                trace: true,
+                group_by: forma::GroupBy::Module,
+                depth: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(g.matches(" --> ").count(), 2);
+    assert!(g.contains("n0 --> n1") && g.contains("n1 --> n0"));
+    let labeled = doc
+        .render_flowchart_with_operations(
+            Some(forma::Entry::Implementation("A.start")),
+            forma::DiagramOptions {
+                trace: true,
+                group_by: forma::GroupBy::Module,
+                depth: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(labeled.matches("nested").count(), 1);
+    assert!(labeled.contains(r#"n1 -->|"start"| n0"#));
+}
+
+#[test]
+fn flowchart_labels_follow_reachable_operations_and_preserve_groups() {
+    let base = [
+        "render",
+        "examples/trace.form",
+        "--view",
+        "flowchart",
+        "--group-by",
+        "module",
+    ];
+    let render =
+        |opts: &[&str]| String::from_utf8(cli(&[&base[..], opts].concat(), 0).stdout).unwrap();
+    assert!(render(&[]).contains("n0 --> n1"));
+    let all = render(&["--show-operations"]);
+    assert!(all.contains(r#"n0 -->|"insert<br/>replace"| n1"#));
+    assert_eq!(all.matches(" -->").count(), 1);
+    let create = render(&[
+        "--implement",
+        "Booking.create",
+        "--show-operations",
+        "--trace",
+    ]);
+    assert!(create.contains(r#"n0 -->|"insert"| n1"#));
+    assert!(!create.contains("replace"));
+    cli(
+        &[&base[..], &["--show-operations", "--show-operations"]].concat(),
+        2,
+    );
+    cli(
+        &[
+            "render",
+            "examples/trace.form",
+            "--view",
+            "sequence",
+            "--implement",
+            "Booking.create",
+            "--show-operations",
+        ],
+        2,
+    );
+}

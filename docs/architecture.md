@@ -18,7 +18,7 @@ Forma is a Rust library and a command-line application. The library owns the lan
 | Source positions on tokens | Diagnostics, references and comparisons can point to declarations and uses across files. |
 | Separate signatures, placement, transport and implementation | A team can review a change in one layer while keeping the others fixed. |
 | Explicit file lists and ordered collections | Project output is reproducible across manifest orderings. |
-| Separate call index and scenario tree | Dependency queries follow graph edges. [Sequence diagrams](../src/render/sequence.rs) preserve call order, repeated calls and branches. |
+| Separate call index and scenario tree | Dependency queries follow graph edges. The [shared trace](../src/trace.rs) resolves entry points, expands calls and evaluates known conditions. [Sequence diagrams](../src/render/sequence.rs) preserve order and branches. [Flowcharts](../src/render/flowchart.rs) project the same steps onto unique directed edges. |
 | Local evaluation of concrete examples | Documentation builds require no access to production services. |
 
 ## Library entry points

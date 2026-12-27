@@ -18,6 +18,8 @@ forma check examples/contracts/http.toml --level deployment --strict
 forma render examples/contracts/http.toml --view sequence --scenario own_transfer -o target/transfer.md
 forma render examples/contracts/http.toml --view sequence --implement Antifraud.check -o target/check.md
 forma render examples/nested.form --view sequence --implement Checkout.submit --depth 2 -o target/nested.md
+forma render examples/trace.form --view flowchart --implement Booking.create --trace --group-by module -o target/booking.md
+forma render examples/trace.form --view sequence --implement Booking.create --trace --group-by module
 ```
 
 Open `target/transfer.md` in a Markdown viewer with Mermaid support. The diagram shows when a transfer reaches the ledger. Diagnostics and generated descriptions are in Russian.
