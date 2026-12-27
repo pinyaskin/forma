@@ -8,7 +8,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-use forma::workspace::{ApplyOptions, Batch, ChangeSet, Command, Query, Workspace};
+use forma::workspace::{ApplyOptions, Batch, ChangeSet, Command, Level, Query, Workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{io, path::PathBuf, sync::Arc};
@@ -38,6 +38,14 @@ fn stale() -> Error {
 
 impl Session {
     fn refresh(&mut self) -> Result<(), Error> {
+        if self
+            .ws
+            .sources()
+            .iter()
+            .all(|(file, text)| std::fs::read(file).is_ok_and(|bytes| bytes == text.as_bytes()))
+        {
+            return Ok(());
+        }
         let current = Workspace::inspect(&self.path).map_err(invalid)?;
         if self.ws.sources() != current.sources() {
             self.revision += 1;
@@ -48,9 +56,12 @@ impl Session {
     }
 
     fn snapshot(&self) -> Reply {
-        let valid = self.ws.document().valid();
+        self.view(&self.ws, Level::Logical)
+    }
+    fn view(&self, ws: &Workspace, level: Level) -> Reply {
+        let valid = ws.document().valid();
         let types = if valid {
-            self.ws.query(Query::Types).map_err(invalid)?
+            ws.query(Query::Types).map_err(invalid)?
         } else {
             vec![]
         };
@@ -58,12 +69,15 @@ impl Session {
             "revision": self.revision,
             "strict": self.strict,
             "project": self.path.file_name().unwrap().to_string_lossy(),
-            "files": self.ws.files(),
-            "architecture": self.ws.architecture(),
-            "sources": self.ws.sources(),
+            "files": ws.files(),
+            "deployment":ws.deployment(),
+            "buses":ws.document().nodes().filter(|n|matches!(&n.kind,forma::Kind::Resource(t,_) if t.text=="kafka")).map(|n|n.name.to_string()).collect::<Vec<_>>(),
+            "architecture": ws.architecture(),
+            "algorithms":ws.algorithms(),
+            "sources": ws.sources(),
             "entities": types.iter().filter(|entry| entry.kind == "entity").collect::<Vec<_>>(),
             "types": types.iter().map(|entry| &entry.name).collect::<Vec<_>>(),
-            "diagnostics": self.ws.document().diagnostics,
+            "diagnostics": ws.document().checked_diagnostics(level),
             "valid": valid,
         })))
     }
@@ -73,6 +87,31 @@ async fn project(State(state): State<Shared>) -> Reply {
     let mut session = state.lock().await;
     session.refresh()?;
     session.snapshot()
+}
+
+#[derive(Deserialize)]
+struct Check {
+    #[serde(default)]
+    level: Level,
+    revision: Option<u64>,
+    sources: Option<std::collections::BTreeMap<String, String>>,
+}
+async fn check(State(state): State<Shared>, Json(input): Json<Check>) -> Reply {
+    let mut s = state.lock().await;
+    s.refresh()?;
+    if let Some(sources) = input.sources {
+        if input.revision != Some(s.revision) {
+            return Err(stale());
+        }
+        s.view(&s.ws.draft(sources).map_err(invalid)?, input.level)
+    } else {
+        s.view(&s.ws, input.level)
+    }
+}
+async fn revision(State(state): State<Shared>) -> Reply {
+    let mut s = state.lock().await;
+    s.refresh()?;
+    Ok(Json(json!(s.revision)))
 }
 
 #[derive(Deserialize)]
@@ -99,30 +138,93 @@ async fn impact(State(state): State<Shared>, Json(input): Json<Impact>) -> Reply
 }
 
 #[derive(Deserialize)]
-struct Preview {
+struct ContextRequest {
     revision: u64,
-    batch: Batch,
+    cursor: forma::workspace::algorithm::Cursor,
+}
+async fn context(State(state): State<Shared>, Json(input): Json<ContextRequest>) -> Reply {
+    let s = state.lock().await;
+    if s.revision != input.revision {
+        return Err(stale());
+    }
+    Ok(Json(s.ws.algorithm_context(input.cursor).map_err(invalid)?))
+}
+#[derive(Deserialize)]
+struct RenderRequest {
+    revision: u64,
+    scenario: bool,
+    name: String,
+    flowchart: bool,
+}
+async fn render(State(state): State<Shared>, Json(input): Json<RenderRequest>) -> Reply {
+    let mut s = state.lock().await;
+    s.refresh()?;
+    if s.revision != input.revision {
+        return Err(stale());
+    }
+    let doc = s.ws.document();
+    let entry = if input.scenario {
+        forma::Entry::Scenario(&input.name)
+    } else {
+        forma::Entry::Implementation(&input.name)
+    };
+    let markdown = if input.flowchart {
+        doc.render_flowchart(Some(entry), Default::default())
+    } else {
+        doc.render_sequence_with_options(entry, Default::default())
+    }
+    .map_err(|message| (StatusCode::UNPROCESSABLE_ENTITY, message))?;
+    Ok(Json(json!({"markdown":markdown})))
 }
 
-async fn plan(State(state): State<Shared>, Json(input): Json<Preview>) -> Reply {
-    let mut s = state.lock().await;
+#[derive(Deserialize)]
+struct Preview {
+    revision: u64,
+    #[serde(default)]
+    level: Level,
+    batch: Option<Batch>,
+    sources: Option<std::collections::BTreeMap<String, String>>,
+}
+
+fn prepare(s: &mut Session, input: Preview) -> Result<ChangeSet, Error> {
     s.refresh()?;
     if input.revision != s.revision {
         return Err(stale());
     }
-    for command in &input.batch.commands {
+    let batch = match (input.batch, input.sources) {
+        (None, Some(sources)) => return s.ws.plan_sources(sources, input.level).map_err(invalid),
+        (Some(batch), None) => batch,
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Укажите команды или исходники".into(),
+            ));
+        }
+    };
+    for command in &batch.commands {
         if let Command::AddEntity {
             file: Some(file), ..
         }
         | Command::AddModule {
             file: Some(file), ..
-        } = command
+        }
+        | Command::SaveDeployment { file, .. }
+        | Command::SaveAlgorithm { file, .. } = command
             && !s.ws.files().contains_key(file)
         {
             return Err((StatusCode::BAD_REQUEST, "Файл отсутствует в проекте".into()));
         }
     }
-    let changes = s.ws.plan(&input.batch).map_err(invalid)?;
+    s.ws.plan_at(&batch, input.level).map_err(invalid)
+}
+async fn validate(State(state): State<Shared>, Json(input): Json<Preview>) -> Reply {
+    let mut s = state.lock().await;
+    prepare(&mut s, input)?;
+    Ok(Json(json!({})))
+}
+async fn plan(State(state): State<Shared>, Json(input): Json<Preview>) -> Reply {
+    let mut s = state.lock().await;
+    let changes = prepare(&mut s, input)?;
     s.sequence += 1;
     let response =
         json!({"id": s.sequence, "changes": changes, "sources": changes.planned_sources()});
@@ -180,7 +282,7 @@ async fn guard(State(access): State<Arc<Access>>, req: Request, next: Next) -> R
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+        "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
             .parse()
             .unwrap(),
     );
@@ -228,10 +330,26 @@ pub fn run(path: PathBuf, no_open: bool, strict: bool) -> io::Result<()> {
                 }),
             )
             .route("/api/project", get(project))
+            .route(
+                "/mermaid.js",
+                get(async || {
+                    (
+                        [
+                            (header::CONTENT_TYPE, "text/javascript"),
+                            (header::CONTENT_ENCODING, "gzip"),
+                        ],
+                        include_bytes!("../studio/dist/mermaid.js.gz").as_slice(),
+                    )
+                }),
+            )
+            .route("/api/context", post(context))
+            .route("/api/render", post(render))
             .route("/api/layout", get(layout::get).post(layout::save))
-            .route("/api/check", post(project))
+            .route("/api/check", post(check))
+            .route("/api/revision", get(revision))
             .route("/api/impact", post(impact))
             .route("/api/plan", post(plan))
+            .route("/api/validate", post(validate))
             .route("/api/apply", post(apply))
             .with_state(Arc::new(Mutex::new(session)))
             .layer(middleware::from_fn_with_state(

@@ -11,7 +11,14 @@
   "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
     "@lucide/vue": "^1.96.0",
+    "@mermaid-js/tiny": "^12.4.1",
     "@xyflow/vue": "^2.1.0",
     "vue": "^3.5.48"
   },

@@ -1,6 +1,7 @@
 import type { Command, TypeSpec } from "./commands";
 
-export type Action = Command["kind"] | "impact";
+export type Action =
+  Exclude<Command["kind"], "save_algorithm" | "save_deployment"> | "impact";
 export const titles: Record<Action, string> = {
   add_module: "Новый модуль",
   rename_module: "Переименование модуля",

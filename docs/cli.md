@@ -31,10 +31,43 @@ Review the diff and confirm to write. Cancelling leaves the source unchanged.
 Breaking changes require explicit consent. Start Studio with `--strict` to block
 saving any preview with warnings, even when breaking changes are accepted.
 Only the latest preview in a server session can be applied. If the files change,
-refresh the project and preview again. Invalid documents remain available for inspection.
-Fix errors outside Studio and refresh to resume editing.
+refresh the project and preview again. You can repair invalid sources in **Код**.
+Review the diff carefully when repairing a project. Compatibility cannot be checked
+against an invalid version, so Studio requires explicit confirmation.
 
 See [frontend development](../studio/README.md) for build and test instructions.
+
+### Source editing and deployment
+
+Edit Forma or Markdown directly in **Исходник** below the schema, architecture
+canvas, algorithms or services. Selecting an existing declaration takes you to
+its line. Algorithms and services also provide a file selector. The expand button
+opens **Код** with the same draft and undo history. Finish or cancel a pending
+visual edit before applying text changes in the panel. Generated previews and
+the manifest are read-only. Edit the manifest in your IDE.
+
+In **Код**, choose `logical`, `deployment` or `implementation` for the
+same checks as `forma check --level`. Diagnostics and the outline update as you
+type. A failed check leaves the last valid outline visible with a stale warning.
+Preview the combined diff and apply to update the other visual editors and disk.
+
+Use Ctrl+Z and Ctrl+Y for input history within each file. Project history keeps
+up to 20 applied edits in this tab. Undo and redo load the affected files as a
+new draft for review. Reloading the page or receiving a new external revision
+clears this history.
+
+Studio polls the project files for changes. If a text draft is open when the
+project changes, inspect the disk contents in the conflict notice. Merge the
+edits in the editor, then choose **Сверить черновик с новой версией** to check
+the complete edited files against the new revision. Review the diff before
+applying. **Загрузить с диска** discards all text drafts after confirmation.
+Drafts only live in the current page.
+
+Use **Сервисы** to assign owners and move modules. Selecting a module already
+placed elsewhere updates both services in one preview. Select an operation
+to configure HTTP, gRPC or Kafka. Kafka requires an existing bus resource.
+Use **Код** for explicit HTTP input mappings or blocks containing comments.
+The service editor checks the deployment level.
 
 ### Architecture canvas
 
@@ -48,13 +81,47 @@ Renaming a module updates linked references and may require confirmation of a br
 Arrows follow compiler-resolved calls from scenarios and implementations. Repeated calls
 between the same operations share one arrow. The sidebar lists individual call sites,
 including calls from scenarios with no originating operation. Click a call to inspect its source.
-Calls are read-only in this version.
+Edit calls in **Алгоритмы**. The canvas reflects the saved source.
 
 Dragging cards stores positions in `.forma/layout.json` beside the manifest or standalone
 document. Each entry file has its own layout. Studio carries saved positions across module
 renames made on the canvas. External renames introduce a new key. The reset button restores
 automatic placement for the current project. Removing the layout file resets all layouts
 in that directory without changing Forma sources.
+
+### Visual algorithms
+
+Open **Алгоритмы** and select a scenario or implementation. To build a new one,
+choose **Новый алгоритм**, a destination file and an operation. Implementations
+require a declared signature. Name the scenario when creating one.
+
+To try the transfer example in an empty project, run `forma init shop`, copy
+[the module declarations](../examples/logical/modules.form) into `shop/model.form`
+and run `forma studio shop/forma.toml`.
+
+1. Start a scenario named `own_transfer` for `Transfers.create`.
+2. Add a call to `Antifraud.check`. Choose the input `order` and save the result as `verdict`.
+3. Add **Выбор варианта** for `verdict.decision`. Studio creates one branch per enum variant.
+4. Inside **approved**, add a call to `Ledger.transfer` with `order` and save it as `posting`.
+   Leave **rejected** empty.
+5. Review the proposed diff and apply. Reopen the scenario to inspect its saved steps.
+
+Use the plus icon to insert before a step, the arrows to reorder it, or the move
+icon to choose another position or branch. Moving a step checks the entire draft.
+Use **Назад** to undo a draft change. Drafts live in the current tab until applied
+and are lost on reload. The source changes only on confirmation.
+
+Implementations also offer **Условие** and **Возврат**. Add at least one step
+inside a condition. If the operation has required outputs, finish the return paths
+before previewing. The editor supports references, scalar literals, presence checks
+and negation. Other expressions and blocks containing inline comments can appear
+as read-only Forma fragments. Editing adjacent steps preserves these fragments.
+The edited declaration is formatted again when saved.
+
+For saved algorithms, **Forma** copies the declaration, while **Sequence** and
+**Flowchart** show the compiler's Mermaid diagrams. **Скачать Markdown** downloads
+the selected report. Rendering runs locally. A copied declaration may need the
+imports and modules from its original project.
 
 ### Module commands
 

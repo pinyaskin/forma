@@ -31,7 +31,12 @@ Open the local visual editor in your browser with `forma studio examples/logical
 You can edit entities and fields, inspect dependencies, review the diff and apply changes.
 Try `forma studio examples/logical/draft.form` for the architecture canvas.
 Drag modules to arrange them, select an operation to edit its signature or follow a call to its source.
-The frontend ships inside the executable. See [Studio](docs/cli.md#studio) for launch options.
+Open **Алгоритмы** in `forma studio examples/logical/forma.toml` to explore the
+`own_transfer` branches, or in `forma studio examples/trace.form` to inspect
+`Booking.save`. See [visual algorithms](docs/cli.md#visual-algorithms) for editing and export.
+Open **Сервисы** in `forma studio examples/contracts/http.toml` to move modules between
+services and edit owners or transports. **Код** lets you edit source files, check drafts
+and review external changes. See [Studio](docs/cli.md#studio) for launch options.
 
 Run these commands after installing Forma.
 

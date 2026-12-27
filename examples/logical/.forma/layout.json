@@ -14,6 +14,24 @@
         "x": 0.0,
         "y": 81.0
       }
+    },
+    "forma.toml": {
+      "bank.capabilities.Antifraud": {
+        "x": 346.0,
+        "y": 0.0
+      },
+      "bank.capabilities.Investbox": {
+        "x": -396.7219384492596,
+        "y": 28.155115617142783
+      },
+      "bank.capabilities.Ledger": {
+        "x": 359.76877819936936,
+        "y": 248.05486374605832
+      },
+      "bank.capabilities.Transfers": {
+        "x": -59.66470553060044,
+        "y": 43.135859951734346
+      }
     }
   }
 }

@@ -2,6 +2,16 @@
 
 export type Command =
   | {
+      kind: "save_deployment";
+      file: string;
+      item: DeploymentSpec;
+    }
+  | {
+      kind: "save_algorithm";
+      file: string;
+      algorithm: AlgorithmSpec;
+    }
+  | {
       kind: "add_module";
       name: string;
       package?: string | null;
@@ -59,6 +69,73 @@ export type Command =
       kind: "remove_field";
       target: string;
     };
+export type DeploymentSpec =
+  | {
+      kind: "service";
+      name: string;
+      owner?: string | null;
+      modules: string[];
+    }
+  | {
+      kind: "contract";
+      operation: string;
+      protocol: TransportSpec;
+      idempotent?: string | null;
+    };
+export type TransportSpec =
+  | {
+      kind: "http";
+      verb: string;
+      path: string;
+      status: number;
+    }
+  | {
+      kind: "grpc";
+      path: string;
+    }
+  | {
+      kind: "kafka";
+      bus: string;
+      request: string;
+      key: string;
+      response: string;
+      response_key: string;
+      correlation: string;
+      header: string;
+      delivery: string;
+    };
+export type StepSpec =
+  | {
+      kind: "call";
+      operation: string;
+      result?: string | null;
+      args: Operand[];
+    }
+  | {
+      kind: "let";
+      name: string;
+      value: Operand;
+    }
+  | {
+      kind: "match";
+      reference: string;
+      arms: Arm[];
+    }
+  | {
+      kind: "when";
+      condition: Operand;
+      body: StepSpec[];
+    }
+  | {
+      kind: "return";
+      fields: Output[];
+    }
+  | {
+      kind: "original";
+      key: string;
+    };
+export type OperandKind =
+  "reference" | "present" | "missing" | "not" | "string" | "number" | "bool" | "variant" | "null";
 export type TypeSpec =
   | {
       kind: "string";
@@ -97,6 +174,24 @@ export interface Batch {
    * @minItems 1
    */
   commands: [Command, ...Command[]];
+}
+export interface AlgorithmSpec {
+  existing?: string | null;
+  scenario?: string | null;
+  operation?: string | null;
+  steps: StepSpec[];
+}
+export interface Operand {
+  kind: OperandKind;
+  value: string;
+}
+export interface Arm {
+  variant: string;
+  steps: StepSpec[];
+}
+export interface Output {
+  name: string;
+  value: Operand;
 }
 export interface SignatureSpec {
   input: FieldSpec[];

@@ -7,7 +7,33 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+pub mod algorithm;
 mod architecture;
+pub mod infrastructure;
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    #[default]
+    Logical,
+    Deployment,
+    Implementation,
+}
+
+impl Document {
+    pub fn checked_diagnostics(&self, level: Level) -> Vec<Diagnostic> {
+        let mut diagnostics = self.diagnostics.clone();
+        if self.valid() {
+            match level {
+                Level::Logical => (),
+                Level::Deployment => diagnostics.extend(self.deployment_warnings()),
+                Level::Implementation => diagnostics.extend(self.implementation_warnings()),
+            }
+        }
+        diagnostics.sort_by(|a, b| (&a.pos, a.code).cmp(&(&b.pos, b.code)));
+        diagnostics
+    }
+}
 mod edit;
 pub use architecture::{
     Architecture, CallView, ModuleView, OperationView, ParameterView, SignatureView,
@@ -29,6 +55,14 @@ pub struct Batch {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    SaveDeployment {
+        file: String,
+        item: Box<infrastructure::DeploymentSpec>,
+    },
+    SaveAlgorithm {
+        file: String,
+        algorithm: algorithm::AlgorithmSpec,
+    },
     AddModule {
         name: String,
         package: Option<String>,
@@ -293,7 +327,7 @@ impl Workspace {
         ws.project = checked(ws.project)?;
         Ok(ws)
     }
-    /// Read a snapshot even if the document has diagnostics. Invalid snapshots are read-only.
+    /// Read a snapshot even if the document has diagnostics. Invalid snapshots can be repaired with source edits.
     pub fn inspect(path: &Path) -> Result<Self> {
         if !matches!(
             path.extension().and_then(|x| x.to_str()),
@@ -324,6 +358,9 @@ impl Workspace {
         &self.project.document
     }
     pub fn plan(&self, batch: &Batch) -> Result<ChangeSet> {
+        self.plan_at(batch, Level::Logical)
+    }
+    pub fn plan_at(&self, batch: &Batch, level: Level) -> Result<ChangeSet> {
         if !self.document().valid() {
             return Err(invalid("Сначала исправьте ошибки проекта"));
         }
@@ -341,8 +378,42 @@ impl Workspace {
                     .ok_or_else(|| invalid("Нет исходника"))
             })?)?);
         }
-        let new = current.unwrap().document;
-        let comparison = compare(&self.project.document, &new).map_err(invalid)?;
+        self.changes(after, &current.unwrap().document, level)
+    }
+
+    pub fn draft(&self, edits: Sources) -> Result<Self> {
+        let mut sources = self.sources.clone();
+        for (file, text) in edits {
+            if !self.files().contains_key(&file) {
+                return Err(invalid("Выберите исходник проекта"));
+            }
+            sources.insert(file, text);
+        }
+        let project = load(&self.path, |p| {
+            sources
+                .get(&key(p))
+                .cloned()
+                .ok_or_else(|| invalid("Нет исходника"))
+        })?;
+        Ok(Self {
+            path: self.path.clone(),
+            sources,
+            project,
+        })
+    }
+    pub fn plan_sources(&self, edits: Sources, level: Level) -> Result<ChangeSet> {
+        let draft = self.draft(edits)?;
+        self.changes(draft.sources, &checked(draft.project)?.document, level)
+    }
+    fn changes(&self, after: Sources, new: &Document, level: Level) -> Result<ChangeSet> {
+        let comparison = if self.document().valid() {
+            compare(self.document(), new).map_err(invalid)?
+        } else {
+            Comparison {
+                breaking: true,
+                lines: vec!["Исходный проект содержит ошибки. Совместимость не проверена.".into()],
+            }
+        };
         let mut diff = String::new();
         for (file, text) in &after {
             let old = &self.sources[file];
@@ -362,7 +433,7 @@ impl Workspace {
             diff,
             breaking: comparison.breaking,
             comparison: comparison.lines,
-            diagnostics: new.diagnostics,
+            diagnostics: new.checked_diagnostics(level),
         })
     }
 

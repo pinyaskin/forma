@@ -1,8 +1,17 @@
-import bank.capabilities { Antifraud, Decision }
+import bank.capabilities { Antifraud, Transfers, Order, Decision, Investbox }
 
 implement Antifraud.check {
     when :order.amount > 100000 {
         return { decision = rejected }
     }
     return { decision = approved }
+}
+
+implement Investbox.withdraw {
+  let order = Order { 
+    id = "transfer_id"
+    amount = 200
+  }
+  let result = Transfers.create(:order)
+  return { approved = true }
 }

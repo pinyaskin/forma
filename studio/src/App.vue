@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, onUnmounted } from "vue";
 import {
   Box,
   Braces,
@@ -28,8 +28,27 @@ import type { Command } from "./commands";
 
 import { base, short, type Action } from "./schema";
 import Architecture from "./Architecture.vue";
+import Algorithms from "./Algorithms.vue";
 import type { Module, Positions } from "./api";
 import SchemaEditor from "./SchemaEditor.vue";
+import SourceEditor from "./SourceEditor.vue";
+import Deployment from "./Deployment.vue";
+import { useHistory } from "./history";
+const extra = ref<"code" | "deployment">();
+
+const servicesVisited = ref(false);
+const dirtyCode = ref(false);
+const dirtyServices = ref(false);
+const external = ref("");
+function openExtra(mode: "code" | "deployment") {
+  if (draft.value && !extra.value) {
+    if (!confirm("Закрыть черновик схемы и перейти в другой раздел?")) return;
+    cancel();
+  }
+  if (mode === "deployment") servicesVisited.value = true;
+  extra.value = mode;
+}
+const changes = useHistory();
 const model = ref<Project>();
 const file = ref("");
 const selected = ref("");
@@ -43,6 +62,8 @@ const editable = computed(
   () => model.value?.valid && Object.hasOwn(model.value.files, file.value),
 );
 const graph = ref(false);
+const algorithms = ref(false);
+const visited = ref(false);
 const moduleName = ref("");
 const activeModule = computed(() =>
   model.value?.architecture.modules.find((m) => m.name === moduleName.value),
@@ -74,6 +95,8 @@ function showModule(m?: Module, operation?: string) {
   }
 }
 function openGraph() {
+  extra.value = undefined;
+  algorithms.value = false;
   showModule(activeModule.value ?? model.value?.architecture.modules[0]);
 }
 const draft = ref<{ action: Action; field: string }>();
@@ -81,6 +104,35 @@ const pending = ref<Command>();
 const focus = ref<Position>();
 const planned = ref(false);
 const sourceFile = computed(() => focus.value?.file ?? file.value);
+const schemaPanel = ref<HTMLElement>();
+const algorithmPanel = ref<HTMLElement>();
+const servicePanel = ref<HTMLElement>();
+const algorithmEditor = ref<InstanceType<typeof Algorithms>>();
+const serviceEditor = ref<InstanceType<typeof Deployment>>();
+const sectionSource = computed(() =>
+  extra.value === "deployment"
+    ? serviceEditor.value?.source
+    : algorithms.value && !extra.value
+      ? algorithmEditor.value?.source
+      : undefined,
+);
+const panel = computed(() =>
+  extra.value === "code"
+    ? undefined
+    : extra.value === "deployment"
+      ? servicePanel.value
+      : algorithms.value
+        ? algorithmPanel.value
+        : schemaPanel.value,
+);
+const inlineFile = computed(
+  () => sectionSource.value?.file || sourceFile.value,
+);
+const inlinePosition = computed(() =>
+  sectionSource.value
+    ? sectionSource.value.location
+    : (focus.value ?? current.value?.location),
+);
 const source = computed(
   () =>
     (planned.value && preview.value
@@ -97,9 +149,12 @@ function jump(pos: Position, after = false) {
   focus.value = { ...pos, file: pos.file.replaceAll("\\", "/") };
   planned.value = after;
   tab.value = "source";
-  nextTick(() =>
-    document.querySelector(".highlight")?.scrollIntoView({ block: "center" }),
-  );
+  if (after)
+    nextTick(() =>
+      document
+        .querySelector(".codeLine.highlight")
+        ?.scrollIntoView({ block: "center" }),
+    );
 }
 const preview = ref<Preview>();
 
@@ -122,8 +177,10 @@ function cancel() {
   edit();
 }
 function select(path: string, entity?: Entity) {
+  algorithms.value = false;
   graph.value = false;
   cancel();
+  extra.value = undefined;
   file.value = path;
   selected.value = entity?.name ?? "";
 }
@@ -151,6 +208,12 @@ function load() {
   run(async () => {
     const wasLoaded = !!model.value;
     const data = model.value ? await api.check() : await api.project();
+    if (model.value && data.revision !== model.value.revision) changes.clear();
+    external.value = "";
+    if (algorithms.value || extra.value) {
+      model.value = data;
+      return;
+    }
     try {
       positions.value = await api.layout();
       layoutError.value = "";
@@ -219,6 +282,7 @@ function apply(accepted: boolean) {
   run(async () => {
     const command = pending.value!;
     const data = await api.apply(preview.value!.id, accepted);
+    changes.record(model.value!, data);
     model.value = data;
     if (graph.value) {
       const modules = data.architecture.modules;
@@ -262,6 +326,31 @@ function apply(accepted: boolean) {
     );
   });
 }
+let polling = false;
+const timer = window.setInterval(async () => {
+  if (!model.value || busy.value || polling) return;
+  polling = true;
+  try {
+    const revision = await api.revision();
+    if (!busy.value && revision > model.value.revision) {
+      if (draft.value && !extra.value)
+        external.value = "Проект изменился. Обновите проект перед записью.";
+      else load();
+    } else external.value = "";
+  } catch (e) {
+    external.value = String(e);
+  } finally {
+    polling = false;
+  }
+}, 1800);
+onUnmounted(() => clearInterval(timer));
+function updated(data: Project) {
+  changes.record(model.value!, data);
+  model.value = data;
+  cancel();
+  if (!Object.hasOwn(data.files, file.value))
+    file.value = Object.keys(data.files)[0] ?? "";
+}
 load();
 </script>
 
@@ -277,7 +366,7 @@ load();
     }}</span>
     <div class="modes">
       <button
-        :class="{ active: !graph }"
+        :class="{ active: !extra && !graph && !algorithms }"
         @click="
           select(
             file,
@@ -287,13 +376,37 @@ load();
       >
         Схема
       </button>
-      <button :class="{ active: graph }" @click="openGraph">
+      <button :class="{ active: !extra && graph }" @click="openGraph">
         <Network />Архитектура
+      </button>
+      <button
+        :class="{ active: !extra && algorithms }"
+        @click="
+          cancel();
+          graph = false;
+          extra = undefined;
+          visited = true;
+          algorithms = true;
+        "
+      >
+        Алгоритмы
+      </button>
+      <button
+        :class="{ active: extra === 'deployment' }"
+        @click="openExtra('deployment')"
+      >
+        Сервисы{{ dirtyServices ? " •" : "" }}
+      </button>
+      <button :class="{ active: extra === 'code' }" @click="openExtra('code')">
+        <Braces />Код{{ dirtyCode ? " •" : "" }}
       </button>
     </div>
     <span class="spacer" />
     <span v-if="model?.strict" class="status">Строгий режим</span>
-    <span v-if="model" class="status" :class="{ warn: diagnostics.length }"
+    <span
+      v-if="model && !extra && !dirtyCode"
+      class="status"
+      :class="{ warn: diagnostics.length }"
       ><CircleCheck v-if="!diagnostics.length" /><TriangleAlert v-else />{{
         diagnostics.length
           ? "Диагностика · " + diagnostics.length
@@ -306,7 +419,46 @@ load();
   </header>
   <div v-if="error" role="alert">{{ error }}</div>
   <div v-if="graph && layoutError" role="alert">{{ layoutError }}</div>
-  <main v-if="model" :inert="busy">
+  <div v-if="external && !error" role="alert">{{ external }}</div>
+  <SourceEditor
+    v-if="model"
+    :full="extra === 'code'"
+    :panel="panel"
+    :section="!!sectionSource"
+    :position="inlinePosition"
+    :pending="sectionSource?.pending ?? !!draft"
+    :proposal="sectionSource?.preview"
+    :model="model"
+    :initial="inlineFile"
+    @expand="openExtra('code')"
+    @updated="updated"
+    :previous="changes.previous.value"
+    :next="changes.next.value"
+    @dirty="dirtyCode = $event"
+  />
+  <Deployment
+    ref="serviceEditor"
+    v-if="model && servicesVisited"
+    v-show="extra === 'deployment'"
+    :model="model"
+    :initial="file"
+    @updated="updated"
+    @dirty="dirtyServices = $event"
+    @code="
+      file = $event;
+      openExtra('code');
+    "
+    ><section ref="servicePanel" class="panel inline-host"
+  /></Deployment>
+  <Algorithms
+    ref="algorithmEditor"
+    v-if="model && visited"
+    v-show="algorithms && !extra"
+    :model="model"
+    @updated="updated"
+    ><section ref="algorithmPanel" class="panel inline-host"
+  /></Algorithms>
+  <main v-if="model && !algorithms && !extra" :inert="busy">
     <nav>
       <h3><FolderOpen />Проект</h3>
       <div v-for="path in files" :key="path" class="group">
@@ -466,6 +618,12 @@ load();
             <Braces />Исходник
           </button>
           <button
+            v-if="focus && !planned && sourceFile !== file"
+            @click="focus = undefined"
+          >
+            К текущему файлу
+          </button>
+          <button
             :class="{ chosen: tab === 'diagnostics' }"
             @click="tab = 'diagnostics'"
           >
@@ -475,7 +633,16 @@ load();
             <GitCompare />Изменения
           </button>
         </div>
-        <div class="output" :key="tab + file">
+        <div
+          v-if="
+            tab === 'source' &&
+            !planned &&
+            Object.hasOwn(model.files, sourceFile)
+          "
+          class="inline-host"
+          ref="schemaPanel"
+        />
+        <div v-else class="output" :key="tab + file">
           <template v-if="tab === 'source'">
             <div v-if="focus" class="source-bar">
               <span :title="sourceFile"

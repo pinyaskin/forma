@@ -26,3 +26,15 @@ module Ledger {
         output { result: Posting }
     }
 }
+
+module Investbox {
+    operation withdraw {
+        input {
+            account_id: string
+            amount: decimal
+        }
+        output {
+            approved: bool
+        }
+    }
+}

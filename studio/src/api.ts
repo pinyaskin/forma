@@ -1,4 +1,21 @@
-import type { Batch } from "./commands";
+import type { Batch, DeploymentSpec, AlgorithmSpec, Operand } from "./commands";
+export interface AlgorithmView {
+  name: string;
+  location: Position;
+  source: string;
+  algorithm: AlgorithmSpec;
+  fragments: Record<
+    string,
+    { source: string; binding: string | null; ty: string | null }
+  >;
+}
+export interface Context {
+  operations: string[];
+  references: Record<string, string>;
+  variants: Record<string, string[]>;
+  compatible: string[];
+  expression_type: string | null;
+}
 
 export interface Position {
   file: string;
@@ -40,7 +57,16 @@ export interface Call {
   location: Position;
 }
 export type Positions = Record<string, { x: number; y: number }>;
+export type Level = "logical" | "deployment" | "implementation";
+export interface DeploymentView {
+  location: Position;
+  item: DeploymentSpec;
+  custom_input: boolean;
+}
 export interface Project {
+  deployment: DeploymentView[];
+  buses: string[];
+  algorithms: AlgorithmView[];
   architecture: { modules: Module[]; calls: Call[] };
   strict: boolean;
   revision: number;
@@ -84,15 +110,47 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  context: (
+    revision: number,
+    file: string,
+    algorithm: AlgorithmSpec,
+    path: number[],
+    index: number,
+    expression?: Operand,
+    expected?: string,
+  ) =>
+    request<Context>("context", {
+      revision,
+      cursor: { file, algorithm, path, index, expression, expected },
+    }),
+  diagram: (revision: number, view: AlgorithmView, flowchart: boolean) =>
+    request<{ markdown: string }>("render", {
+      revision,
+      name: view.name,
+      scenario: !!view.algorithm.scenario,
+      flowchart,
+    }),
   layout: () => request<Positions>("layout"),
   saveLayout: (revision: number, positions: Positions) =>
     request("layout", { revision, positions }),
   project: () => request<Project>("project"),
-  check: () => request<Project>("check", {}),
+  revision: () => request<number>("revision"),
+  check: (
+    level: Level = "logical",
+    revision?: number,
+    sources?: Record<string, string>,
+  ) => request<Project>("check", { level, revision, sources }),
+  planSources: (
+    revision: number,
+    sources: Record<string, string>,
+    level: Level,
+  ) => request<Preview>("plan", { revision, sources, level }),
   impact: (revision: number, target: string) =>
     request<Impact>("impact", { revision, target }),
-  plan: (revision: number, batch: Batch) =>
-    request<Preview>("plan", { revision, batch }),
+  plan: (revision: number, batch: Batch, level: Level = "logical") =>
+    request<Preview>("plan", { revision, batch, level }),
+  validate: (revision: number, batch: Batch) =>
+    request("validate", { revision, batch }),
   apply: (id: number, allow_breaking: boolean) =>
     request<Project>("apply", { id, allow_breaking }),
 };

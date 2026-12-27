@@ -98,7 +98,9 @@ test("edit a schema, cancel and reject stale changes", async ({
     await expect(page.getByRole("alert")).toContainText("Обновите проект");
     expect(read()).toBe(external);
     await click("Обновить проект");
-    await expect(page.locator("pre")).toContainText("// external");
+    await expect(page.locator(".inline-host .cm-content")).toContainText(
+      "// external",
+    );
     await expect(page.getByLabel("Имя поля")).toHaveValue("amount");
     await click("Предпросмотр");
     await expect(page.locator("pre")).toContainText("amount: string");
@@ -112,7 +114,9 @@ test("edit a schema, cancel and reject stale changes", async ({
     await expect(page.locator(".output")).toContainText("E001");
     await expect(page.getByText("Создать сущность")).toHaveCount(0);
     await page.locator(".output button").first().click();
-    await expect(page.locator(".highlight")).toBeVisible();
+    await expect(
+      page.locator(".cm-activeLine:visible, .codeLine.highlight:visible"),
+    ).toBeVisible();
   } finally {
     server.kill();
   }
@@ -163,7 +167,9 @@ test("edit a linked schema in Markdown and check compatibility", async ({
       .filter({ hasText: "rules.md" })
       .first()
       .click();
-    await expect(page.locator(".highlight")).toContainText(":order.id");
+    await expect(
+      page.locator(".cm-activeLine:visible, .codeLine.highlight:visible"),
+    ).toContainText(":order.id");
     await click("Удалить id");
     await click("Предпросмотр");
     await expect(page.getByRole("alert")).toContainText(/E\d{3}/);
@@ -251,7 +257,9 @@ test("strict mode blocks warnings and links to the proposed source", async ({
     ).toBeDisabled();
     await page.getByRole("button", { name: /Диагностика/ }).click();
     await page.getByRole("button", { name: /W401/ }).click();
-    await expect(page.locator(".highlight")).toContainText("operation load");
+    await expect(
+      page.locator(".cm-activeLine:visible, .codeLine.highlight:visible"),
+    ).toContainText("operation load");
     await expect(page.locator("pre")).toContainText("id: string");
     const denied = await request.post(url.origin + "/api/apply", {
       headers: { origin: url.origin, "x-forma-token": url.hash.slice(1) },

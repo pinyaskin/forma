@@ -111,7 +111,7 @@ pub(super) fn newline(text: &str) -> &'static str {
         "\n"
     }
 }
-fn append(text: &mut String, file: &str, code: &str) {
+pub(super) fn append(text: &mut String, file: &str, code: &str) {
     let nl = newline(text);
     if !text.is_empty() {
         if !text.ends_with(['\r', '\n']) {
@@ -127,7 +127,11 @@ fn append(text: &mut String, file: &str, code: &str) {
     }
 }
 
-fn destination<'a>(p: &'a Project, package: Option<&str>, file: Option<&str>) -> Result<&'a str> {
+pub(super) fn destination<'a>(
+    p: &'a Project,
+    package: Option<&str>,
+    file: Option<&str>,
+) -> Result<&'a str> {
     let dir = Path::new(&p.document.file).parent().unwrap();
     let mut choices = p.files.iter().filter(|(path, pkg)| {
         package.is_none_or(|v| v == pkg.as_str())
@@ -193,6 +197,8 @@ pub(super) fn imports(
 pub(super) fn execute(p: &Project, sources: &mut Sources, cmd: &Command) -> Result<()> {
     let d = &p.document;
     let token = match cmd {
+        SaveDeployment { file, item } => return infrastructure::save(p, sources, file, item),
+        SaveAlgorithm { file, algorithm } => return algorithm::save(p, sources, file, algorithm),
         AddModule {
             name,
             package,

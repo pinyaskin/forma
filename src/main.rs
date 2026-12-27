@@ -207,17 +207,14 @@ fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let extra = if mode == "implementation" && doc.valid() {
-        doc.implementation_warnings()
-    } else if mode == "deployment" && doc.valid() {
-        doc.deployment_warnings()
-    } else {
-        vec![]
-    };
-    let mut diagnostics: Vec<_> = doc
-        .diagnostics
+    use forma::workspace::Level;
+    let checked = doc.checked_diagnostics(match mode {
+        "deployment" => Level::Deployment,
+        "implementation" => Level::Implementation,
+        _ => Level::Logical,
+    });
+    let mut diagnostics: Vec<_> = checked
         .iter()
-        .chain(&extra)
         .chain(other.iter().flat_map(|d| &d.diagnostics))
         .collect();
     diagnostics.sort_by_key(|d| (&d.pos, d.code));

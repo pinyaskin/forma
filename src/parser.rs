@@ -9,6 +9,12 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 });
 pub(crate) static NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r\n?|\n").unwrap());
 
+pub(crate) fn contains_comment(source: &str) -> bool {
+    TOKEN
+        .find_iter(source)
+        .any(|m| m.as_str().starts_with("//"))
+}
+
 pub fn compile(file: &str, source: &str) -> Document {
     let mut doc = parse(file, source);
     if file.ends_with(".toml") {
@@ -469,6 +475,18 @@ impl Syntax<'_> {
         })
     }
     fn scenario_step(&mut self) -> Parsed<ScenarioStep> {
+        let start = self.i;
+        let step = self.scenario_item()?;
+        use ScenarioStep as S;
+        let key = match &step {
+            S::Draft(t) => &t.module,
+            S::Invoke(name, ..) | S::Let(name, ..) => name,
+            S::Match(r, _) => &r.root,
+        };
+        self.record(key, start);
+        Ok(step)
+    }
+    fn scenario_item(&mut self) -> Parsed<ScenarioStep> {
         use ScenarioStep as S;
         let start = self.i;
         if self.eat("call") {
@@ -528,6 +546,7 @@ impl Syntax<'_> {
             }
             nodes.push(match self.s() {
                 "service" => {
+                    let start = self.i;
                     self.take();
                     let name = self.id()?;
                     let mut owners = vec![];
@@ -542,6 +561,7 @@ impl Syntax<'_> {
                         }
                         self.boundary()?;
                     }
+                    self.record(&name, start);
                     Node {
                         name,
                         kind: Service { owners, modules },
@@ -571,6 +591,7 @@ impl Syntax<'_> {
                     }
                 }
                 "scenario" => {
+                    let start = self.i;
                     self.take();
                     let name = self.id()?;
                     let origin = if self.eat("for") {
@@ -578,10 +599,9 @@ impl Syntax<'_> {
                     } else {
                         None
                     };
-                    Node {
-                        name,
-                        kind: Scenario(origin, self.items(Self::scenario_step)?),
-                    }
+                    let kind = Scenario(origin, self.items(Self::scenario_step)?);
+                    self.record(&name, start);
+                    Node { name, kind }
                 }
                 "type" => {
                     self.take();
@@ -644,22 +664,27 @@ impl Syntax<'_> {
                     }
                 }
                 "implement" => {
+                    let start = self.i;
                     let name = self.take();
                     let target = self.target()?;
                     self.implementing = true;
                     let steps = self.items(Self::step)?;
                     self.implementing = false;
+                    self.record(&name, start);
                     Node {
                         name,
                         kind: Implement(target, steps),
                     }
                 }
                 "contract" if self.tokens.get(self.i + 2).is_some_and(|t| t.s() == ".") => {
+                    let start = self.i;
                     let name = self.take();
                     let target = self.target()?;
+                    let wire = self.transport()?;
+                    self.record(&name, start);
                     Node {
                         name,
-                        kind: Transport(target, Box::new(self.transport()?)),
+                        kind: Transport(target, Box::new(wire)),
                     }
                 }
                 "contract" => {
@@ -746,6 +771,14 @@ impl Syntax<'_> {
         })
     }
     fn step(&mut self) -> Parsed<Node> {
+        let start = self.i;
+        let node = self.step_item()?;
+        if self.implementing {
+            self.record(&node.name, start)
+        }
+        Ok(node)
+    }
+    fn step_item(&mut self) -> Parsed<Node> {
         let start = self.i;
         if self.implementing && self.s() == "match" {
             let name = self.take();
