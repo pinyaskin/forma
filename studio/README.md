@@ -58,4 +58,8 @@ The server retrieves fragment text from its own source snapshot.
   until the regular plan/apply cycle.
 - `POST /api/render` takes `{ revision, scenario, name, flowchart }` with boolean
   selectors and the saved qualified name. It returns the compiler's Markdown.
+  Flowcharts follow outgoing operation calls across all branches, visiting each
+  operation once. A selected scenario supplies only its own entry steps. For
+  downstream operations without an implementation, labeled edges show calls
+  from all scenarios explicitly attached with `for`. Sequence views stay local.
   Vite packages Mermaid separately as a compressed asset loaded only on diagram views.

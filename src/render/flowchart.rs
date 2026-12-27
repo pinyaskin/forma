@@ -92,6 +92,57 @@ impl<'a> Graph<'a> {
 }
 
 impl Document {
+    /// Studio's static operation graph. Follow outgoing calls only, using
+    /// explicitly attached scenarios where an implementation is missing.
+    pub fn render_context_flowchart(&self, entry: Entry) -> Result<String, String> {
+        let trace = self.interactions(entry, DiagramOptions::default())?;
+        let mut graph = Graph {
+            index: &self.index,
+            group: GroupBy::Operation,
+            nodes: Set::new(),
+            show_operations: false,
+            edges: Map::new(),
+        };
+        let root = graph.node(trace.origin);
+        let mut implemented = Set::new();
+        for node in self.nodes() {
+            if let Implement(target, _) = &node.kind {
+                implemented.insert(&self.index.uses[&target.operation]);
+            }
+        }
+        let mut outgoing = Map::<_, Vec<_>>::new();
+        for site in &self.index.calls {
+            outgoing.entry(&site.caller).or_default().push(site);
+        }
+
+        // Visit each operation once, even for recursion and shared subgraphs.
+        let mut pending = vec![trace.origin];
+        let mut visited = Set::new();
+        while let Some(op) = pending.pop() {
+            if !visited.insert(op) {
+                continue;
+            }
+            let from = graph.node(op);
+            for site in outgoing.get(op).into_iter().flatten() {
+                let scenario = self.index.origins.contains_key(&site.scenario);
+                if op == trace.origin && matches!(entry, Entry::Scenario(_)) {
+                    if site.scenario.s() != trace.name {
+                        continue;
+                    }
+                } else if scenario && implemented.contains(op) {
+                    continue;
+                }
+                let to = graph.node(&site.callee);
+                let labels = graph.edges.entry((from, to)).or_default();
+                if scenario && op != trace.origin {
+                    labels.insert(format!("сценарий {}", site.scenario));
+                }
+                pending.push(&site.callee);
+            }
+        }
+        Ok(graph.render(&code(trace.name), Some(root)))
+    }
+
     /// With no entry point, visit each declared body once, without expanding callees.
     pub fn render_flowchart(
         &self,

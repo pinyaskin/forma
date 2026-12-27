@@ -651,6 +651,54 @@ fn flowchart_supports_whole_documents_and_scenario_selection() {
 }
 
 #[test]
+fn studio_flowchart_follows_attached_scenarios_without_pulling_in_other_callers() {
+    let doc = document(Path::new("examples/contracts/http.toml"));
+    let graph = doc
+        .render_context_flowchart(forma::Entry::Implementation("Investbox.withdraw"))
+        .unwrap();
+    assert!(graph.contains("Investbox.withdraw") && graph.contains("Transfers.create"));
+    assert!(graph.contains("Antifraud.check") && graph.contains("Ledger.transfer"));
+    assert_eq!(
+        graph
+            .matches("сценарий bank.architecture.own_transfer")
+            .count(),
+        2
+    );
+    assert_eq!(graph.matches(" -->").count(), 3);
+
+    let doc = compile("trace.form", include_str!("../examples/trace.form"));
+    let graph = doc
+        .render_context_flowchart(forma::Entry::Implementation("Booking.create"))
+        .unwrap();
+    assert!(graph.contains("Db.insert") && graph.contains("Db.replace"));
+    assert!(!graph.contains("Booking.edit"));
+}
+
+#[test]
+fn studio_flowchart_keeps_selected_scenario_and_prefers_nested_implementations() {
+    let doc = compile(
+        "context.form",
+        r#"
+module A {
+    operation start { input {} output {} }
+    operation nested { input {} output {} }
+    operation other { input {} output {} }
+}
+scenario chosen for A.start { let a = A.nested() }
+scenario sibling for A.start { let b = A.other() }
+scenario alternative for A.nested { let c = A.other() }
+implement A.nested { let again = A.start() }
+"#,
+    );
+    assert!(doc.valid(), "{:?}", doc.diagnostics);
+    let graph = doc
+        .render_context_flowchart(forma::Entry::Scenario("chosen"))
+        .unwrap();
+    assert_eq!(graph.matches(" -->").count(), 2);
+    assert!(!graph.contains("A.other"));
+}
+
+#[test]
 fn flowchart_deduplicates_directed_edges_across_branches_and_recursion() {
     let doc = compile(
         "loop.form",

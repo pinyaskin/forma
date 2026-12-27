@@ -169,7 +169,7 @@ async fn render(State(state): State<Shared>, Json(input): Json<RenderRequest>) -
         forma::Entry::Implementation(&input.name)
     };
     let markdown = if input.flowchart {
-        doc.render_flowchart(Some(entry), Default::default())
+        doc.render_context_flowchart(entry)
     } else {
         doc.render_sequence_with_options(entry, Default::default())
     }
