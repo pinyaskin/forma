@@ -545,3 +545,144 @@ fieldset {
     order: 0;
   }
 }
+.modes,
+.graphbar,
+.module-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.modes {
+  background: #f2f5fa;
+  padding: 4px;
+  border-radius: 10px;
+  gap: 2px;
+}
+.modes button {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  padding: 7px 12px;
+}
+.modes button.active {
+  background: white;
+  box-shadow: 0 1px 4px #22395319;
+  color: var(--blue);
+}
+.architecture {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f8faff;
+}
+.graphbar {
+  padding: 12px 16px;
+  background: white;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.module-card {
+  width: 218px;
+  background: white;
+  border: 1px solid #cbd6eb;
+  border-radius: 11px;
+  box-shadow: 0 4px 12px #3347760d;
+  color: #202940;
+}
+.module-card.picked {
+  border-color: #4868dd;
+  box-shadow: 0 0 0 3px #4868dd22;
+}
+.module-title {
+  padding: 12px 14px;
+  background: #eef3ff;
+  border-radius: 10px 10px 0 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.module-title > div {
+  min-width: 0;
+}
+.module-title svg {
+  color: #4868dd;
+  width: 22px;
+  height: 22px;
+}
+.module-title b {
+  font-size: 15px;
+}
+.operation {
+  position: relative;
+  border-top: 1px solid var(--border);
+}
+.operation button {
+  width: 100%;
+  justify-content: start;
+  border: 0;
+  padding: 10px 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.operation button span {
+  color: var(--blue);
+  font: italic bold 15px Georgia;
+}
+.operation small {
+  margin-left: auto;
+  font-size: 11px;
+  flex: none;
+}
+.no-ops {
+  padding: 12px;
+}
+.module-details > button {
+  width: 100%;
+  margin: 8px 0;
+  white-space: normal;
+}
+.module-details .op-detail {
+  display: grid;
+  justify-content: stretch;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.op-detail small {
+  white-space: normal;
+}
+.module-details h4 {
+  margin-bottom: 8px;
+}
+@media (max-width: 1050px) {
+  .status,
+  .project,
+  .crumb {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  header {
+    flex-wrap: wrap;
+    padding: 8px;
+  }
+  .modes {
+    order: 5;
+  }
+  .architecture {
+    height: 460px;
+  }
+}
+.vue-flow__controls-button {
+  padding: 5px;
+  border: 0;
+  border-radius: 0;
+  color: #344361;
+}
+.vue-flow__controls-button svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.vue-flow__controls-button:hover {
+  background: var(--tint);
+}

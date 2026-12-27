@@ -2,6 +2,28 @@
 
 export type Command =
   | {
+      kind: "add_module";
+      name: string;
+      package?: string | null;
+      file?: string | null;
+    }
+  | {
+      kind: "rename_module";
+      target: string;
+      new_name: string;
+    }
+  | {
+      kind: "add_operation";
+      module: string;
+      name: string;
+      signature?: SignatureSpec | null;
+    }
+  | {
+      kind: "set_signature";
+      target: string;
+      signature: SignatureSpec;
+    }
+  | {
       kind: "add_entity";
       name: string;
       package?: string | null;
@@ -75,6 +97,10 @@ export interface Batch {
    * @minItems 1
    */
   commands: [Command, ...Command[]];
+}
+export interface SignatureSpec {
+  input: FieldSpec[];
+  output: FieldSpec[];
 }
 export interface FieldSpec {
   name: string;

@@ -27,6 +27,8 @@ import {
 import type { Command } from "./commands";
 
 import { base, short, type Action } from "./schema";
+import Architecture from "./Architecture.vue";
+import type { Module, Positions } from "./api";
 import SchemaEditor from "./SchemaEditor.vue";
 const model = ref<Project>();
 const file = ref("");
@@ -40,6 +42,40 @@ const files = computed(() => Object.keys(model.value?.sources ?? {}));
 const editable = computed(
   () => model.value?.valid && Object.hasOwn(model.value.files, file.value),
 );
+const graph = ref(false);
+const moduleName = ref("");
+const activeModule = computed(() =>
+  model.value?.architecture.modules.find((m) => m.name === moduleName.value),
+);
+const positions = ref<Positions>({});
+const layoutError = ref("");
+async function saveLayout(next: Positions) {
+  positions.value = next;
+  try {
+    await api.saveLayout(model.value!.revision, next);
+    layoutError.value = "";
+  } catch (e) {
+    layoutError.value = "Не удалось сохранить раскладку. " + String(e);
+  }
+}
+function showModule(m?: Module, operation?: string) {
+  cancel();
+  graph.value = true;
+  moduleName.value = m?.name ?? "";
+  if (m) {
+    file.value = m.location.file;
+    jump(m.location);
+  } else if (!editable.value && model.value)
+    file.value = Object.keys(model.value.files)[0] ?? file.value;
+  if (operation) {
+    start("set_signature", operation);
+    const op = m?.operations.find((o) => o.name === operation);
+    if (op) jump(op.location);
+  }
+}
+function openGraph() {
+  showModule(activeModule.value ?? model.value?.architecture.modules[0]);
+}
 const draft = ref<{ action: Action; field: string }>();
 const pending = ref<Command>();
 const focus = ref<Position>();
@@ -86,6 +122,7 @@ function cancel() {
   edit();
 }
 function select(path: string, entity?: Entity) {
+  graph.value = false;
   cancel();
   file.value = path;
   selected.value = entity?.name ?? "";
@@ -112,7 +149,31 @@ async function run(action: () => Promise<void>) {
 }
 function load() {
   run(async () => {
+    const wasLoaded = !!model.value;
     const data = model.value ? await api.check() : await api.project();
+    try {
+      positions.value = await api.layout();
+      layoutError.value = "";
+    } catch (e) {
+      layoutError.value = "Не удалось прочитать раскладку. " + String(e);
+    }
+    if (graph.value) {
+      model.value = data;
+      const keep =
+        data.valid &&
+        draft.value &&
+        (draft.value.action === "add_module"
+          ? Object.hasOwn(data.files, file.value)
+          : activeModule.value &&
+            (!draft.value.field ||
+              activeModule.value.operations.some(
+                (op) => op.name === draft.value?.field,
+              )));
+      if (keep) edit();
+      else openGraph();
+      if (data.diagnostics.length) tab.value = "diagnostics";
+      return;
+    }
     const keepDraft =
       draft.value &&
       data.valid &&
@@ -137,6 +198,8 @@ function load() {
         files.value[0]);
     const entries = data.entities.filter((e) => e.location.file === path);
     select(path, entries.find((e) => e.name === selected.value) ?? entries[0]);
+    if (!wasLoaded && !data.entities.length && data.architecture.modules.length)
+      openGraph();
     if (data.diagnostics.length) tab.value = "diagnostics";
   });
 }
@@ -157,6 +220,33 @@ function apply(accepted: boolean) {
     const command = pending.value!;
     const data = await api.apply(preview.value!.id, accepted);
     model.value = data;
+    if (graph.value) {
+      const modules = data.architecture.modules;
+      if (command.kind === "rename_module") {
+        const id =
+          command.target.slice(0, command.target.lastIndexOf(".") + 1) +
+          command.new_name;
+        if (Object.hasOwn(positions.value, command.target)) {
+          const copy = Object.fromEntries(
+            modules
+              .filter((m) => Object.hasOwn(positions.value, m.name))
+              .map((m) => [m.name, positions.value[m.name]]),
+          );
+          copy[id] = positions.value[command.target];
+          await saveLayout(copy);
+        }
+        showModule(modules.find((m) => m.name === id));
+      } else if (command.kind === "add_module") {
+        showModule(
+          modules.find(
+            (m) =>
+              m.location.file === command.file &&
+              short(m.name) === command.name,
+          ),
+        );
+      } else showModule(activeModule.value);
+      return;
+    }
     const path = command.kind === "add_entity" ? command.file! : file.value;
     const name =
       command.kind === "add_entity"
@@ -185,6 +275,22 @@ load();
     <ChevronRight class="crumb" /><span class="project">{{
       model?.project
     }}</span>
+    <div class="modes">
+      <button
+        :class="{ active: !graph }"
+        @click="
+          select(
+            file,
+            current ?? model?.entities.find((e) => e.location.file === file),
+          )
+        "
+      >
+        Схема
+      </button>
+      <button :class="{ active: graph }" @click="openGraph">
+        <Network />Архитектура
+      </button>
+    </div>
     <span class="spacer" />
     <span v-if="model?.strict" class="status">Строгий режим</span>
     <span v-if="model" class="status" :class="{ warn: diagnostics.length }"
@@ -199,6 +305,7 @@ load();
     </button>
   </header>
   <div v-if="error" role="alert">{{ error }}</div>
+  <div v-if="graph && layoutError" role="alert">{{ layoutError }}</div>
   <main v-if="model" :inert="busy">
     <nav>
       <h3><FolderOpen />Проект</h3>
@@ -206,7 +313,7 @@ load();
         <button
           class="row"
           :title="path"
-          :class="{ active: path === file && !current }"
+          :class="{ active: !graph && path === file && !current }"
           @click="select(path)"
         >
           <FileCode2 /><span>{{ base(path) }}</span>
@@ -217,16 +324,38 @@ load();
           )"
           :key="entity.name"
           class="row nested"
-          :class="{ active: current === entity }"
+          :class="{ active: !graph && current === entity }"
           :title="entity.name"
           @click="select(path, entity)"
         >
           <Box /><span>{{ short(entity.name) }}</span>
         </button>
+        <button
+          v-for="m in model.architecture.modules.filter(
+            (m) => m.location.file === path,
+          )"
+          :key="m.name"
+          :title="m.name"
+          class="row nested"
+          :class="{ active: graph && activeModule === m }"
+          @click="showModule(m)"
+        >
+          <Network /><span>{{ short(m.name) }}</span>
+        </button>
       </div>
     </nav>
     <section class="workspace">
-      <article>
+      <Architecture
+        v-if="graph"
+        :key="model.revision"
+        :model="model"
+        :selected="moduleName"
+        :positions="positions"
+        @select="showModule"
+        @create="start('add_module')"
+        @save="saveLayout"
+      />
+      <article v-else>
         <div class="toolbar">
           <span class="badge"><Box /></span>
           <div class="title">
@@ -393,11 +522,11 @@ load();
     <aside>
       <SchemaEditor
         v-if="draft"
-        :key="draft.action + draft.field"
+        :key="JSON.stringify([draft.action, draft.field, moduleName])"
         :action="draft.action"
         :model="model"
         :file="file"
-        :entity="selected"
+        :entity="graph ? moduleName : selected"
         :field="draft.field"
         :preview="preview"
         @cancel="cancel"
@@ -406,6 +535,58 @@ load();
         @edit="edit"
         @jump="jump"
       />
+      <section v-else-if="graph" class="module-details">
+        <template v-if="activeModule">
+          <h3>Модуль</h3>
+          <p class="target">{{ activeModule.name }}</p>
+          <button @click="start('rename_module')">
+            <Pencil />Переименовать модуль
+          </button>
+          <h4>Операции</h4>
+          <button class="primary" @click="start('add_operation')">
+            <Plus />Добавить операцию
+          </button>
+          <button
+            v-for="op in activeModule.operations"
+            class="op-detail"
+            @click="start('set_signature', op.name)"
+          >
+            <b>{{ op.name }}</b>
+            <template v-if="op.signature">
+              <small
+                >Вход ·
+                {{
+                  op.signature.input
+                    .map((f) => f.name + ": " + f.ty)
+                    .join(", ") || "—"
+                }}</small
+              >
+              <small
+                >Выход ·
+                {{
+                  op.signature.output
+                    .map((f) => f.name + ": " + f.ty)
+                    .join(", ") || "—"
+                }}</small
+              > </template
+            ><small v-else>Без сигнатуры</small>
+          </button>
+        </template>
+        <div class="impact">
+          <h4>Вызовы</h4>
+          <button
+            v-for="c in model.architecture.calls.filter(
+              (c) =>
+                !activeModule ||
+                c.caller?.startsWith(moduleName + '.') ||
+                c.callee.startsWith(moduleName + '.'),
+            )"
+            @click="jump(c.location)"
+          >
+            {{ c.caller ?? c.context }} → {{ c.callee }}
+          </button>
+        </div>
+      </section>
       <template v-else
         ><h3>Свойства</h3>
         <dl>

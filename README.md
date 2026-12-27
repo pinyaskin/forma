@@ -29,6 +29,8 @@ Open `target/transfer.md` in a Markdown viewer with Mermaid support. The diagram
 
 Open the local visual editor in your browser with `forma studio examples/logical/forma.toml`.
 You can edit entities and fields, inspect dependencies, review the diff and apply changes.
+Try `forma studio examples/logical/draft.form` for the architecture canvas.
+Drag modules to arrange them, select an operation to edit its signature or follow a call to its source.
 The frontend ships inside the executable. See [Studio](docs/cli.md#studio) for launch options.
 
 Run these commands after installing Forma.

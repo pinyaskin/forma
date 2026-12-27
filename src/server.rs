@@ -1,4 +1,5 @@
 //! One local Studio session owns one project and at most one pending preview.
+mod layout;
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -58,6 +59,7 @@ impl Session {
             "strict": self.strict,
             "project": self.path.file_name().unwrap().to_string_lossy(),
             "files": self.ws.files(),
+            "architecture": self.ws.architecture(),
             "sources": self.ws.sources(),
             "entities": types.iter().filter(|entry| entry.kind == "entity").collect::<Vec<_>>(),
             "types": types.iter().map(|entry| &entry.name).collect::<Vec<_>>(),
@@ -110,6 +112,9 @@ async fn plan(State(state): State<Shared>, Json(input): Json<Preview>) -> Reply 
     }
     for command in &input.batch.commands {
         if let Command::AddEntity {
+            file: Some(file), ..
+        }
+        | Command::AddModule {
             file: Some(file), ..
         } = command
             && !s.ws.files().contains_key(file)
@@ -223,6 +228,7 @@ pub fn run(path: PathBuf, no_open: bool, strict: bool) -> io::Result<()> {
                 }),
             )
             .route("/api/project", get(project))
+            .route("/api/layout", get(layout::get).post(layout::save))
             .route("/api/check", post(project))
             .route("/api/impact", post(impact))
             .route("/api/plan", post(plan))

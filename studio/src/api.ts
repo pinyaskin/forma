@@ -19,7 +19,29 @@ export interface Entity {
   location: Position;
   fields: Record<string, string>;
 }
+export interface Parameter {
+  name: string;
+  ty: string;
+}
+export interface Operation {
+  name: string;
+  location: Position;
+  signature: { input: Parameter[]; output: Parameter[] } | null;
+}
+export interface Module {
+  name: string;
+  location: Position;
+  operations: Operation[];
+}
+export interface Call {
+  caller: string | null;
+  callee: string;
+  context: string;
+  location: Position;
+}
+export type Positions = Record<string, { x: number; y: number }>;
 export interface Project {
+  architecture: { modules: Module[]; calls: Call[] };
   strict: boolean;
   revision: number;
   project: string;
@@ -62,6 +84,9 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  layout: () => request<Positions>("layout"),
+  saveLayout: (revision: number, positions: Positions) =>
+    request("layout", { revision, positions }),
   project: () => request<Project>("project"),
   check: () => request<Project>("check", {}),
   impact: (revision: number, target: string) =>

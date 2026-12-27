@@ -443,16 +443,21 @@ impl Syntax<'_> {
         self.annotate(start, &name, true);
         let signature = if self.s() == "{" {
             self.open()?;
-            self.want("input")?;
+            let begin = self.i;
+            let input_token = self.want("input")?;
             let input = self.items(|p| p.field("entity"))?;
+            self.record(&input_token, begin);
             self.lines();
-            self.want("output")?;
+            let begin = self.i;
+            let output_token = self.want("output")?;
             let output = self.items(|p| p.field("entity"))?;
+            self.record(&output_token, begin);
             self.close()?;
             Some(Signature { input, output })
         } else {
             None
         };
+        self.record(&name, start);
         Ok(Operation { name, signature })
     }
     fn target(&mut self) -> Parsed<Target> {
@@ -543,11 +548,12 @@ impl Syntax<'_> {
                     }
                 }
                 "module" => {
+                    let start = self.i;
                     self.take();
-                    Node {
-                        name: self.symbol()?,
-                        kind: Module(self.items(Self::operation)?),
-                    }
+                    let name = self.symbol()?;
+                    let kind = Module(self.items(Self::operation)?);
+                    self.record(&name, start);
+                    Node { name, kind }
                 }
                 "enum" => {
                     self.take();

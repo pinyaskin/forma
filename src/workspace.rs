@@ -7,7 +7,11 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+mod architecture;
 mod edit;
+pub use architecture::{
+    Architecture, CallView, ModuleView, OperationView, ParameterView, SignatureView,
+};
 pub type Result<T> = io::Result<T>;
 fn invalid(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
@@ -25,6 +29,24 @@ pub struct Batch {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    AddModule {
+        name: String,
+        package: Option<String>,
+        file: Option<String>,
+    },
+    RenameModule {
+        target: String,
+        new_name: String,
+    },
+    AddOperation {
+        module: String,
+        name: String,
+        signature: Option<SignatureSpec>,
+    },
+    SetSignature {
+        target: String,
+        signature: SignatureSpec,
+    },
     AddEntity {
         name: String,
         package: Option<String>,
@@ -55,6 +77,12 @@ pub enum Command {
     RemoveField {
         target: String,
     },
+}
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SignatureSpec {
+    pub input: Vec<FieldSpec>,
+    pub output: Vec<FieldSpec>,
 }
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -101,6 +129,20 @@ impl std::str::FromStr for TypeSpec {
             },
         })
     }
+}
+fn field_type_name(field: &Field, qualified: bool) -> String {
+    let ty = if qualified {
+        field.ty.s()
+    } else {
+        field.ty.s().rsplit('.').next().unwrap()
+    };
+    format!(
+        "{}{}{}{}",
+        "list[".repeat(field.depth),
+        ty,
+        "]".repeat(field.depth),
+        if field.optional { "?" } else { "" }
+    )
 }
 fn identifier(s: &str) -> Result<&str> {
     if s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)

@@ -66,16 +66,7 @@ impl Workspace {
             let kind = match &n.kind {
                 Entity(fs) => {
                     for f in fs {
-                        fields.insert(
-                            f.name.text.clone(),
-                            format!(
-                                "{}{}{}{}",
-                                "list[".repeat(f.depth),
-                                f.ty,
-                                "]".repeat(f.depth),
-                                if f.optional { "?" } else { "" }
-                            ),
-                        );
+                        fields.insert(f.name.text.clone(), field_type_name(f, true));
                     }
                     "entity"
                 }
@@ -94,7 +85,7 @@ impl Workspace {
     }
 }
 
-fn offset(text: &str, pos: &Pos) -> usize {
+pub(super) fn offset(text: &str, pos: &Pos) -> usize {
     let start = if pos.line == 1 {
         0
     } else {
@@ -111,7 +102,7 @@ fn offset(text: &str, pos: &Pos) -> usize {
             .map(char::len_utf8)
             .sum::<usize>()
 }
-fn newline(text: &str) -> &'static str {
+pub(super) fn newline(text: &str) -> &'static str {
     if text.contains("\r\n") {
         "\r\n"
     } else if text.contains('\r') {
@@ -156,7 +147,12 @@ fn destination<'a>(p: &'a Project, package: Option<&str>, file: Option<&str>) ->
     Ok(path)
 }
 
-fn imports(p: &Project, file: &str, text: &mut String, types: Vec<&TypeSpec>) -> Result<()> {
+pub(super) fn imports(
+    p: &Project,
+    file: &str,
+    text: &mut String,
+    types: Vec<&TypeSpec>,
+) -> Result<()> {
     if p.versions.is_empty() {
         return Ok(());
     }
@@ -197,6 +193,40 @@ fn imports(p: &Project, file: &str, text: &mut String, types: Vec<&TypeSpec>) ->
 pub(super) fn execute(p: &Project, sources: &mut Sources, cmd: &Command) -> Result<()> {
     let d = &p.document;
     let token = match cmd {
+        AddModule {
+            name,
+            package,
+            file,
+        } => {
+            let path = destination(p, package.as_deref(), file.as_deref())?;
+            let text = sources.get_mut(path).unwrap();
+            append(
+                text,
+                path,
+                &format!("module {} {{{}}}", identifier(name)?, newline(text)),
+            );
+            if !parser::parse(path, text)
+                .nodes()
+                .any(|n| n.name.s() == name && matches!(n.kind, Module(_)))
+            {
+                return Err(invalid(
+                    "Новый модуль не распознан. Проверьте разметку Markdown",
+                ));
+            }
+            return Ok(());
+        }
+        RenameModule { target, .. } => architecture::module(d, target)?.0,
+        AddOperation {
+            module,
+            name,
+            signature,
+        } => return architecture::operation(p, sources, module, name, signature.as_ref(), false),
+        SetSignature { target, signature } => {
+            let (module, name) = target
+                .rsplit_once('.')
+                .ok_or_else(|| invalid("Укажите Модуль.операция"))?;
+            return architecture::operation(p, sources, module, name, Some(signature), true);
+        }
         AddEntity {
             name,
             fields,
@@ -241,7 +271,10 @@ pub(super) fn execute(p: &Project, sources: &mut Sources, cmd: &Command) -> Resu
             &field(d, target)?.name
         }
     };
-    if let RenameEntity { new_name, .. } | RenameField { new_name, .. } = cmd {
+    if let RenameEntity { new_name, .. }
+    | RenameField { new_name, .. }
+    | RenameModule { new_name, .. } = cmd
+    {
         identifier(new_name)?;
         let old = token.s().rsplit('.').next().unwrap();
         let mut positions = Set::from([&token.pos]);

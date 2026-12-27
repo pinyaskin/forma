@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { Check, GitCompare, Plus, Trash2, X } from "@lucide/vue";
+import { Check, GitCompare, X } from "@lucide/vue";
 import {
   api,
   type Impact,
@@ -18,6 +18,7 @@ import {
   type Action,
   type FieldType,
 } from "./schema";
+import Parameters from "./Parameters.vue";
 import TypePicker from "./TypePicker.vue";
 
 const props = defineProps<{
@@ -42,6 +43,26 @@ const type = ref(fieldType(oldType));
 const name = ref(props.action.startsWith("rename") ? short(target) : "");
 const input = ref<HTMLInputElement>();
 const fields = ref<{ name: string; type: FieldType }[]>([]);
+const signature = props.model.architecture.modules
+  .find((m) => m.name === props.entity)
+  ?.operations.find((o) => o.name === props.field)?.signature;
+const signed = ref(props.action === "set_signature");
+const inputs = ref(
+  signature?.input.map((p) => ({ name: p.name, type: fieldType(p.ty) })) ?? [],
+);
+const outputs = ref(
+  signature?.output.map((p) => ({ name: p.name, type: fieldType(p.ty) })) ?? [],
+);
+const toSpec = (f: { name: string; type: FieldType }) => ({
+  name: f.name,
+  field_type: spec(f.type),
+});
+const names: Partial<Record<Action, string>> = {
+  add_entity: "Имя сущности",
+  add_field: "Имя поля",
+  add_module: "Имя модуля",
+  add_operation: "Имя операции",
+};
 const pkg = ref(props.model.files[props.file]);
 const destination = ref(props.file);
 const packages = computed(() => [...new Set(Object.values(props.model.files))]);
@@ -68,7 +89,12 @@ watch(
 watch(
   () => props.model.revision,
   async (revision, _, cleanup) => {
-    if (!existing) return;
+    if (
+      !existing ||
+      props.action === "rename_module" ||
+      props.action === "set_signature"
+    )
+      return;
     let active = true;
     cleanup(() => (active = false));
     problem.value = "";
@@ -85,17 +111,36 @@ watch(
 
 function command(): Command {
   const kind = props.action;
+  const signature = {
+    input: inputs.value.map(toSpec),
+    output: outputs.value.map(toSpec),
+  };
   switch (kind) {
+    case "add_module":
+      return {
+        kind,
+        name: name.value,
+        file: destination.value,
+        package: pkg.value || null,
+      };
+    case "add_operation":
+      return {
+        kind,
+        module: props.entity,
+        name: name.value,
+        signature: signed.value ? signature : null,
+      };
+    case "set_signature":
+      return { kind, target, signature };
+    case "rename_module":
+      return { kind, target, new_name: name.value };
     case "add_entity":
       return {
         kind,
         name: name.value,
         file: destination.value,
         package: pkg.value || null,
-        fields: fields.value.map((f) => ({
-          name: f.name,
-          field_type: spec(f.type),
-        })),
+        fields: fields.value.map(toSpec),
       };
     case "add_field":
       return {
@@ -122,7 +167,9 @@ function command(): Command {
     {{ titles[action]
     }}<button aria-label="Закрыть" @click="emit('cancel')"><X /></button>
   </h3>
-  <p class="target" v-if="action !== 'add_entity'">{{ target }}</p>
+  <p class="target" v-if="action !== 'add_entity' && action !== 'add_module'">
+    {{ target }}
+  </p>
   <form
     v-if="action !== 'impact'"
     @submit.prevent="
@@ -130,7 +177,7 @@ function command(): Command {
     "
   >
     <fieldset :disabled="!!preview">
-      <template v-if="action === 'add_entity'">
+      <template v-if="action === 'add_entity' || action === 'add_module'">
         <label v-if="pkg"
           >Пакет<select v-model="pkg" @change="destination = files[0]">
             <option v-for="p in packages" :key="p">{{ p }}</option>
@@ -149,18 +196,20 @@ function command(): Command {
         >
       </template>
       <label v-if="action.startsWith('add') || action.startsWith('rename')"
-        >{{
-          existing
-            ? "Новое имя"
-            : action === "add_entity"
-              ? "Имя сущности"
-              : "Имя поля"
-        }}
+        >{{ existing ? "Новое имя" : names[action] }}
         <input
           ref="input"
           v-model.trim="name"
           required
-          :placeholder="action.endsWith('entity') ? 'Order' : 'id'"
+          :placeholder="
+            action === 'add_module'
+              ? 'Transfers'
+              : action === 'add_operation'
+                ? 'create'
+                : action.endsWith('entity')
+                  ? 'Order'
+                  : 'id'
+          "
         />
       </label>
       <TypePicker
@@ -168,27 +217,18 @@ function command(): Command {
         v-model="type"
         :types="model.types"
       />
-      <template v-if="action === 'add_entity'">
-        <div v-for="(field, i) in fields" :key="i" class="initial">
-          <div class="line">
-            <b>Поле {{ i + 1 }}</b
-            ><button
-              type="button"
-              :aria-label="'Убрать поле ' + (i + 1)"
-              @click="fields.splice(i, 1)"
-            >
-              <Trash2 />
-            </button>
-          </div>
-          <label>Имя поля<input v-model.trim="field.name" required /></label>
-          <TypePicker v-model="field.type" :types="model.types" />
-        </div>
-        <button
-          type="button"
-          @click="fields.push({ name: '', type: fieldType() })"
-        >
-          <Plus />Добавить поле
-        </button>
+      <Parameters
+        v-if="action === 'add_entity'"
+        v-model="fields"
+        label="Поле"
+        :types="model.types"
+      />
+      <label v-if="action === 'add_operation'" class="confirm"
+        ><input type="checkbox" v-model="signed" /> Задать сигнатуру</label
+      >
+      <template v-if="signed">
+        <Parameters v-model="inputs" label="Вход" :types="model.types" />
+        <Parameters v-model="outputs" label="Выход" :types="model.types" />
       </template>
       <p v-if="action.startsWith('remove')">
         Проверьте зависимости и изменения перед удалением.

@@ -36,6 +36,49 @@ Fix errors outside Studio and refresh to resume editing.
 
 See [frontend development](../studio/README.md) for build and test instructions.
 
+### Architecture canvas
+
+Run `forma studio examples/logical/draft.form` or select **Архитектура** in any open project.
+Use **Создать модуль** to pick a source file and name a module. Select its header and
+choose **Добавить операцию**. Leave **Задать сигнатуру** unchecked for a draft operation.
+An explicit signature with no parameters declares empty input and output.
+Click an operation to edit ordered parameters, then preview and apply as for schema edits.
+Renaming a module updates linked references and may require confirmation of a breaking change.
+
+Arrows follow compiler-resolved calls from scenarios and implementations. Repeated calls
+between the same operations share one arrow. The sidebar lists individual call sites,
+including calls from scenarios with no originating operation. Click a call to inspect its source.
+Calls are read-only in this version.
+
+Dragging cards stores positions in `.forma/layout.json` beside the manifest or standalone
+document. Each entry file has its own layout. Studio carries saved positions across module
+renames made on the canvas. External renames introduce a new key. The reset button restores
+automatic placement for the current project. Removing the layout file resets all layouts
+in that directory without changing Forma sources.
+
+### Module commands
+
+Use the same JSON batch format with `forma plan` and `forma apply`. In a fresh single-file project:
+
+```json
+{
+  "version": 1,
+  "commands": [
+    {"kind":"add_module","name":"Transfers"},
+    {"kind":"add_operation","module":"Transfers","name":"create"},
+    {"kind":"set_signature","target":"Transfers.create","signature":{
+      "input":[{"name":"amount","field_type":{"kind":"decimal"}}],
+      "output":[{"name":"id","field_type":{"kind":"string"}}]
+    }}
+  ]
+}
+```
+
+`add_module` accepts the same optional `package` and `file` selectors as `add_entity`.
+`add_operation` also accepts a complete `signature`. The `set_signature` command replaces
+both parameter lists. Use `{"kind":"rename_module","target":"Transfers","new_name":"Payments"}`
+to rename a module. Qualify targets with the package name when needed.
+
 ## Edit schemas
 
 ```sh

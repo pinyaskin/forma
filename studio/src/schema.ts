@@ -2,6 +2,10 @@ import type { Command, TypeSpec } from "./commands";
 
 export type Action = Command["kind"] | "impact";
 export const titles: Record<Action, string> = {
+  add_module: "Новый модуль",
+  rename_module: "Переименование модуля",
+  add_operation: "Новая операция",
+  set_signature: "Сигнатура операции",
   add_entity: "Новая сущность",
   add_field: "Новое поле",
   set_field: "Изменение типа",

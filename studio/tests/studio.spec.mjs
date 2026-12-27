@@ -263,3 +263,113 @@ test("strict mode blocks warnings and links to the proposed source", async ({
     server.kill();
   }
 });
+
+test("create modules, edit a signature and restore the call graph", async ({
+  page,
+}, info) => {
+  const cwd = info.outputPath("bank");
+  execFileSync(bin, ["init", cwd]);
+  const file = join(cwd, "model.form");
+  const layout = join(cwd, ".forma", "layout.json");
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const start = async () => {
+    const server = spawn(bin, ["studio", "--no-open"], {
+      cwd,
+      windowsHide: true,
+    });
+    const lines = createInterface({ input: server.stdout });
+    const [line] = await once(lines, "line");
+    await page.goto(line.split(/\s+/).pop());
+    return server;
+  };
+  let server = await start();
+  try {
+    const click = (name) =>
+      page.getByRole("button", { name, exact: true }).click({ timeout: 4000 });
+    const save = async () => {
+      await click("Предпросмотр");
+      await expect(page.getByText("Применить", { exact: true })).toBeVisible();
+      const consent = page.getByLabel("Разрешить несовместимые изменения");
+      if (await consent.isVisible()) await consent.check();
+      await click("Применить");
+      await expect(page.locator("aside form")).toHaveCount(0);
+    };
+    await click("Архитектура");
+    for (const [module, op] of [
+      ["Transfers", "create"],
+      ["Antifraud", "check"],
+      ["Ledger", "transfer"],
+    ]) {
+      await click("Создать модуль");
+      await page.getByLabel("Имя модуля").fill(module);
+      await save();
+      await click("Добавить операцию");
+      await page.getByLabel("Имя операции").fill(op);
+      await save();
+    }
+    const draft = readFileSync(
+      "../examples/logical/draft.form",
+      "utf8",
+    ).replaceAll("\r\n", "\n");
+    expect(readFileSync(file, "utf8").trim()).toEqual(
+      draft.split("scenario")[0].trim(),
+    );
+    writeFileSync(file, draft);
+    await click("Обновить проект");
+    await expect(page.locator(".vue-flow__edge-path")).toHaveCount(2);
+    const card = page.locator(".module-title").filter({ hasText: "Transfers" });
+    await card.click();
+    await page.screenshot({ path: info.outputPath("architecture.png") });
+    const box = await card.boundingBox();
+    const saveLayout = page.waitForResponse(
+      (r) => r.url().endsWith("/api/layout") && r.request().method() === "POST",
+      { timeout: 3500 },
+    );
+    await page.mouse.move(box.x + 34, box.y + 22);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 65, box.y + 80, { steps: 10 });
+    await page.mouse.up();
+    expect((await saveLayout).ok()).toBeTruthy();
+    const pos = () =>
+      JSON.parse(readFileSync(layout, "utf8")).projects["forma.toml"];
+    const point = pos()["bank.Transfers"];
+    expect(readFileSync(file, "utf8")).toEqual(draft);
+    await click("Переименовать модуль");
+    await page.getByLabel("Новое имя").fill("Payments");
+    await save();
+    expect(pos()["bank.Payments"]).toEqual(point);
+    expect(pos()["bank.Transfers"]).toBeUndefined();
+    server.kill();
+    server = await start();
+    await click("Архитектура");
+    await expect(page.locator(".vue-flow__edge-path")).toHaveCount(2);
+    const node = page
+      .locator(".vue-flow__node")
+      .filter({ hasText: "Payments" });
+    await expect(node).toBeVisible();
+    const actual = await node.evaluate(
+      (el) => new DOMMatrix(getComputedStyle(el).transform).f,
+    );
+    expect(actual).toBeCloseTo(point.y, 1);
+    await node.locator(".operation button").click();
+    await click("Добавить вход");
+    await page.getByLabel("Имя · Вход").fill("order");
+    await click("Добавить выход");
+    await page.getByLabel("Имя · Выход").fill("result");
+    await save();
+    expect(readFileSync(file, "utf8")).toContain("order: string");
+    expect(readFileSync(file, "utf8")).toContain("result: string");
+    await node.locator(".operation button").click();
+    await expect(page.getByLabel("Имя · Вход")).toHaveValue("order");
+    await page.getByLabel("Имя · Выход").fill("posting");
+    await save();
+    expect(readFileSync(file, "utf8")).toContain("posting: string");
+    await click("Автоматическая раскладка");
+    await expect.poll(() => pos()).toEqual({});
+    execFileSync(bin, ["check"], { cwd, stdio: "pipe" });
+    expect(errors).toEqual([]);
+  } finally {
+    server.kill();
+  }
+});

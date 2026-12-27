@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { primitives, short, type FieldType } from "./schema";
 const props = defineProps<{ types: string[] }>();
 const type = defineModel<FieldType>({ required: true });
 const list = ref(type.value.depth > 0);
+watch(type, (value) => (list.value = value.depth > 0));
 const choices = computed(() => {
   const result = new Map<string, string[]>();
   for (const name of props.types) {
