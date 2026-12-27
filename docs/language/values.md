@@ -27,7 +27,7 @@ entity Product {
 type Catalog = list[Product]
 ```
 
-`type` names an existing type. A string alias may restrict its maximum length. An `enum` defines a closed set of variants. An `entity` defines named fields. Lists may nest, as in `list[list[long]]`.
+`type` names an existing type. A string alias may restrict its maximum length. An `enum` defines a closed set of variants. An `entity` defines named fields. An empty declaration such as `entity Order {}` lets you add fields later. Lists may nest, as in `list[list[long]]`.
 
 `@title` supplies a display label. `@json` sets the serialized field name. Expressions still use the declared name, such as `:product.id`.
 

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#""(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|//.*|!=|<=|@title|@json|[A-Za-z_][A-Za-z_0-9]*|-?[0-9]+(?:\.[0-9]+)?|."#).unwrap()
 });
-static NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r\n?|\n").unwrap());
+pub(crate) static NEWLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r\n?|\n").unwrap());
 
 pub fn compile(file: &str, source: &str) -> Document {
     let mut doc = parse(file, source);
@@ -44,6 +44,16 @@ pub fn compile(file: &str, source: &str) -> Document {
 }
 
 pub(super) fn parse(file: &str, source: &str) -> Document {
+    parse_with_ranges(file, source, None)
+}
+
+// First and last source tokens, keyed by the declared name's original position.
+pub(super) type Ranges = Map<Pos, (Token, Token)>;
+pub(super) fn parse_with_ranges(
+    file: &str,
+    source: &str,
+    mut ranges_out: Option<&mut Ranges>,
+) -> Document {
     let mut doc = Document {
         file: file.into(),
         source: source.into(),
@@ -135,6 +145,7 @@ pub(super) fn parse(file: &str, source: &str) -> Document {
             },
         });
         let mut p = Syntax {
+            ranges: ranges_out.as_deref_mut(),
             tokens,
             i: 0,
             implementing: false,
@@ -148,12 +159,21 @@ pub(super) fn parse(file: &str, source: &str) -> Document {
 }
 
 type Parsed<T> = Result<T, (&'static str, String)>;
-struct Syntax {
+struct Syntax<'a> {
+    ranges: Option<&'a mut Ranges>,
     implementing: bool,
     tokens: Vec<Token>,
     i: usize,
 }
-impl Syntax {
+impl Syntax<'_> {
+    fn record(&mut self, name: &Token, start: usize) {
+        if let Some(ranges) = &mut self.ranges {
+            ranges.insert(
+                name.pos.clone(),
+                (self.tokens[start].clone(), self.tokens[self.i - 1].clone()),
+            );
+        }
+    }
     fn s(&self) -> &str {
         self.tokens[self.i].s()
     }
@@ -271,6 +291,7 @@ impl Syntax {
         Ok((t, depth))
     }
     fn field(&mut self, mode: &str) -> Parsed<Field> {
+        let start = self.i;
         let title = if mode != "table" && self.eat("@title") {
             let t = self.string()?;
             self.lines();
@@ -324,6 +345,7 @@ impl Syntax {
         } else {
             None
         };
+        self.record(&name, start);
         Ok(Field {
             name,
             ty,
@@ -521,10 +543,14 @@ impl Syntax {
                     }
                 }
                 "entity" => {
+                    let start = self.i;
                     self.take();
+                    let name = self.symbol()?;
+                    let fields = self.items(|p| p.field("entity"))?;
+                    self.record(&name, start);
                     Node {
-                        name: self.symbol()?,
-                        kind: Entity(self.block(|p| p.field("entity"))?),
+                        name,
+                        kind: Entity(fields),
                     }
                 }
                 "input" => Node {

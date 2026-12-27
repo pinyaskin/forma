@@ -25,6 +25,12 @@ Forma is a Rust library and a command-line application. The library owns the lan
 
 Use `compile(file, source)` for a document or `load_project(path)` for a manifest. Inspect `Document::diagnostics` and `Document::valid()` before rendering. `Document::index` exposes references and dependencies. `compare` returns report lines and a `breaking` flag.
 
+## Schema editing
+
+[Workspace](../src/workspace.rs) owns a snapshot of a document or manifest and its sources. Clients call `Workspace::open`, `query`, `plan` and `apply`. The [CLI](../src/editor.rs) builds the same serializable `Batch` and `Query` values as other clients. Generate their schemas with `forma schema commands` and `forma schema queries`.
+
+The [editor](../src/workspace/edit.rs) uses parser token ranges for declarations and the semantic index for renames. The planner recompiles in memory after each command, then compares the final document to the original. Keep the returned `ChangeSet` on the server if a client must approve a specific preview. Its serialized form omits the private source snapshots. Applying checks for stale files, stages replacements beside the originals and attempts rollback on a failed replacement. This does not provide a cross-process lock or crash recovery.
+
 ## Development
 
 ```sh

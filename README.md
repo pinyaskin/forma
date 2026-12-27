@@ -20,6 +20,19 @@ forma render examples/contracts/http.toml --view sequence --scenario own_transfe
 
 Open `target/transfer.md` in a Markdown viewer with Mermaid support. The diagram shows when a transfer reaches the ledger. Diagnostics and generated descriptions are in Russian.
 
+## Create a schema interactively
+
+Run these commands after installing Forma.
+
+```sh
+forma init shop
+cd shop
+forma edit
+forma check
+```
+
+Choose an action by number. The editor asks for names and types in Russian, shows a diff and waits for confirmation. Use [CLI commands and JSON batches](docs/cli.md#edit-schemas) to automate the same changes.
+
 ## Write a rule
 
 Save the following source as `sales.form`.

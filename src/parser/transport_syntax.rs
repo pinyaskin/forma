@@ -1,6 +1,6 @@
 use super::*;
 
-impl Syntax {
+impl Syntax<'_> {
     fn key_path(&mut self) -> Parsed<Ref> {
         Ok(Ref {
             root: self.id()?,

@@ -122,10 +122,17 @@ fn manifest(d: &mut Document) -> Vec<(Token, String, Vec<Token>)> {
 }
 
 pub fn load_project(path: &Path) -> io::Result<Project> {
+    load_with(path, |p| fs::read_to_string(p))
+}
+
+pub(crate) fn load_with(
+    path: &Path,
+    mut read: impl FnMut(&Path) -> io::Result<String>,
+) -> io::Result<Project> {
     let mut project = Project::default();
     let d = &mut project.document;
     d.file = path.display().to_string();
-    d.source = fs::read_to_string(path)?;
+    d.source = read(path)?;
     let packages = manifest(d);
     if !d.valid() {
         return Ok(project);
@@ -155,7 +162,7 @@ pub fn load_project(path: &Path) -> io::Result<Project> {
                 .to_string()
                 .replace(std::path::MAIN_SEPARATOR, "/");
             project.files.insert(filename.clone(), name.text.clone());
-            let mut unit = parser::parse(&filename, &fs::read_to_string(&src).map_err(read_error)?);
+            let mut unit = parser::parse(&filename, &read(&src).map_err(read_error)?);
             d.diagnostics.append(&mut unit.diagnostics);
             units.insert(filename, unit);
         }

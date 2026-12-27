@@ -9,6 +9,7 @@ mod example;
 mod parser;
 mod project;
 mod transport;
+pub mod workspace;
 pub use project::{Project, load_project};
 pub use transport::*;
 mod render;

@@ -2,6 +2,63 @@
 
 Use `forma` after installation or `cargo run --locked --` from the repository root. Each input is a source document or a [project manifest](language/source.md).
 
+## Edit schemas
+
+```sh
+forma init shop
+cd shop
+forma edit
+```
+
+`init` creates `forma.toml` and an empty `model.form` without overwriting existing files. Supply `--package bank.model` to choose the package name. The default is derived from the directory argument, or `model` for the current directory.
+
+`edit` opens a Russian menu for one change. Choose by number, including field types, lists and optional fields. Answer `да` or `y` to confirm the preview. Enter at the confirmation prompt cancels. Run `forma entity add` or `forma field add` to start the corresponding wizard directly. Use `-i` with a complete editing command to request confirmation.
+
+### Direct commands
+
+After initialization, the following commands work without prompts. They write immediately unless you specify `--dry-run`.
+
+```sh
+forma entity add Order --field id:string --field amount:decimal
+forma entity add Cart
+forma field add Cart.orders --type 'list[Order]'
+forma field set Order.amount --type 'long?'
+forma list
+forma show Order
+forma impact Order.id
+forma field rename Order.id order_id --dry-run
+forma entity rename Order Purchase
+forma field remove Cart.orders
+forma entity remove Cart
+```
+
+Editing commands, `check` and `render` discover the nearest ancestor `forma.toml`, starting in the working directory. For edits and queries, select another manifest or a standalone document with `--project PATH`. Use a qualified name if a short name is ambiguous. When adding an entity, select an existing manifest entry with `--file model/order.form` relative to the manifest, or use `--package` if the package has just one file. A unique type from another package is imported automatically.
+
+Renames follow compiler references across files, including imports and Forma blocks in Markdown. The editor leaves prose and explicit JSON names alone. Removal fails if the resulting project has unresolved references. Start with a valid project. The editor checks logical validity and uses the same compatibility analysis as `diff`. Use `--allow-breaking` to accept changes flagged as breaking and `--strict` to reject warnings.
+
+### JSON batches
+
+Save the following as `changes.json` in a fresh project.
+
+```json
+{
+  "version": 1,
+  "commands": [
+    {"kind": "add_entity", "name": "Order"},
+    {"kind": "add_field", "entity": "Order", "name": "id", "field_type": {"kind": "string"}}
+  ]
+}
+```
+
+```sh
+forma schema commands
+forma schema queries
+forma plan changes.json --json
+forma apply changes.json
+```
+
+`plan` is read-only. Each command must leave a valid model for the next command. No files are written until the whole batch passes. `apply` computes a fresh plan from the current files. Use `forma apply changes.json -i` to confirm that exact diff. JSON output includes the unified diff, comparison, breaking flag and diagnostics. Editor errors exit with code 2.
+
 ## Check
 
 ```text

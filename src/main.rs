@@ -1,4 +1,5 @@
 use forma::{Document, compare, compile};
+mod editor;
 use std::{
     env, fs,
     io::{self, Write},
@@ -30,6 +31,17 @@ fn read(file: &str) -> io::Result<Document> {
     Ok(compile(file, &fs::read_to_string(file)?))
 }
 fn run(args: &[&str]) -> Result<u8, Box<dyn std::error::Error>> {
+    if !matches!(args.first(), Some(&("check" | "render" | "refs" | "diff"))) {
+        return editor::run(args);
+    }
+    if let [cmd @ ("check" | "render"), rest @ ..] = args
+        && rest.first().is_none_or(|s| s.starts_with('-'))
+    {
+        let path = forma::workspace::Workspace::discover(&env::current_dir()?)?;
+        let mut full = vec![*cmd, path.to_str().ok_or("Нужен путь UTF-8")?];
+        full.extend_from_slice(rest);
+        return run(&full);
+    }
     let normalized;
     let (args, fail_on_breaking) = match args {
         ["diff", "--fail-on-breaking", a, b] | ["diff", a, b, "--fail-on-breaking"] => {
@@ -196,7 +208,16 @@ fn main() -> ExitCode {
     match run(&args.iter().map(String::as_str).collect::<Vec<_>>()) {
         Ok(code) => code.into(),
         Err(e) => {
-            eprintln!("{e}");
+            if args.iter().any(|s| s == "--json")
+                && !matches!(
+                    args.first().map(String::as_str),
+                    Some("check" | "render" | "refs" | "diff")
+                )
+            {
+                eprintln!("{}", serde_json::json!({"error":e.to_string()}));
+            } else {
+                eprintln!("{e}");
+            }
             2.into()
         }
     }
