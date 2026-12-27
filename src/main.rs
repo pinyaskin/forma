@@ -1,5 +1,6 @@
 use forma::{DiagramOptions, Document, Entry, GroupBy, compare, compile};
 mod editor;
+mod server;
 use std::{
     env, fs,
     io::{self, Write},

@@ -182,8 +182,8 @@ fn key(p: &Path) -> String {
         .to_string()
         .replace(std::path::MAIN_SEPARATOR, "/")
 }
-fn build(path: &Path, mut read: impl FnMut(&Path) -> Result<String>) -> Result<Project> {
-    let p = if path.extension().is_some_and(|x| x == "toml") {
+fn load(path: &Path, mut read: impl FnMut(&Path) -> Result<String>) -> Result<Project> {
+    Ok(if path.extension().is_some_and(|x| x == "toml") {
         project::load_with(path, read)?
     } else {
         let file = key(path);
@@ -192,7 +192,9 @@ fn build(path: &Path, mut read: impl FnMut(&Path) -> Result<String>) -> Result<P
             files: Map::from([(file, String::new())]),
             ..Project::default()
         }
-    };
+    })
+}
+fn checked(p: Project) -> Result<Project> {
     if !p.document.valid() {
         return Err(invalid(
             p.document
@@ -241,6 +243,12 @@ impl Workspace {
         Ok(())
     }
     pub fn open(path: &Path) -> Result<Self> {
+        let mut ws = Self::inspect(path)?;
+        ws.project = checked(ws.project)?;
+        Ok(ws)
+    }
+    /// Read a snapshot even if the document has diagnostics. Invalid snapshots are read-only.
+    pub fn inspect(path: &Path) -> Result<Self> {
         if !matches!(
             path.extension().and_then(|x| x.to_str()),
             Some("toml" | "form" | "md")
@@ -249,7 +257,7 @@ impl Workspace {
         }
         let path = std::path::absolute(path)?;
         let mut sources = Sources::new();
-        let project = build(&path, |p| {
+        let project = load(&path, |p| {
             let s = fs::read_to_string(p)?;
             sources.insert(key(p), s.clone());
             Ok(s)
@@ -263,7 +271,16 @@ impl Workspace {
     pub fn files(&self) -> &Map<String, String> {
         &self.project.files
     }
+    pub fn sources(&self) -> &Map<String, String> {
+        &self.sources
+    }
+    pub fn document(&self) -> &Document {
+        &self.project.document
+    }
     pub fn plan(&self, batch: &Batch) -> Result<ChangeSet> {
+        if !self.document().valid() {
+            return Err(invalid("Сначала исправьте ошибки проекта"));
+        }
         if batch.version != 1 || batch.commands.is_empty() {
             return Err(invalid("Нужна версия 1 и хотя бы одна команда"));
         }
@@ -271,12 +288,12 @@ impl Workspace {
         let mut current = None;
         for cmd in &batch.commands {
             edit::execute(current.as_ref().unwrap_or(&self.project), &mut after, cmd)?;
-            current = Some(build(&self.path, |p| {
+            current = Some(checked(load(&self.path, |p| {
                 after
                     .get(&key(p))
                     .cloned()
                     .ok_or_else(|| invalid("Нет исходника"))
-            })?);
+            })?)?);
         }
         let new = current.unwrap().document;
         let comparison = compare(&self.project.document, &new).map_err(invalid)?;

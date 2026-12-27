@@ -30,6 +30,14 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Открыть локальный визуальный редактор
+    Studio {
+        /// Манифест или отдельный исходный файл
+        path: Option<PathBuf>,
+        /// Только напечатать ссылку
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Выбрать действие, сущность и поля в интерактивном меню
     Edit,
     /// Создать forma.toml и model.form
@@ -379,6 +387,18 @@ pub(super) fn run(args: &[&str]) -> Result<u8> {
     }
     let preview = cli.dry_run || matches!(&cli.action, Action::Plan { .. });
     match cli.action {
+        Action::Studio { path, no_open } => {
+            if cli.dry_run || cli.json || cli.allow_breaking || cli.strict || cli.interactive {
+                return Err("Для studio доступны только --project и --no-open".into());
+            }
+            let path = match (path, cli.project) {
+                (Some(_), Some(_)) => return Err("Укажите только один проект".into()),
+                (Some(p), _) | (_, Some(p)) => p,
+                _ => Workspace::discover(&env::current_dir()?)?,
+            };
+            super::server::run(path, no_open)?;
+            return Ok(0);
+        }
         Action::Init { dir, package } => {
             if cli.project.is_some() || wizard {
                 return Err("Для init укажите каталог и при необходимости --package".into());

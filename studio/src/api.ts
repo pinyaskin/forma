@@ -1,0 +1,63 @@
+import type { Batch } from "./commands";
+
+interface Position {
+  file: string;
+  line: number;
+  column: number;
+}
+interface Diagnostic extends Position {
+  code: string;
+  message: string;
+}
+export interface Entity {
+  name: string;
+  location: Position;
+  fields: Record<string, string>;
+}
+export interface Project {
+  revision: number;
+  project: string;
+  files: Record<string, string>;
+  sources: Record<string, string>;
+  entities: Entity[];
+  diagnostics: Diagnostic[];
+  valid: boolean;
+}
+export interface Preview {
+  id: number;
+  changes: {
+    diff: string;
+    breaking: boolean;
+    comparison: string[];
+    diagnostics: Diagnostic[];
+  };
+}
+
+if (location.hash) {
+  sessionStorage.setItem("forma", location.hash.slice(1));
+  history.replaceState(null, "", "/");
+}
+
+async function request<T>(path: string, body?: unknown): Promise<T> {
+  const result = await fetch("/api/" + path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      "X-Forma-Token": sessionStorage.getItem("forma") ?? "",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (result.status === 403)
+    throw Error("Откройте ссылку из терминала Forma Studio.");
+  if (!result.ok) throw Error(await result.text());
+  return result.json();
+}
+
+export const api = {
+  project: () => request<Project>("project"),
+  check: () => request<Project>("check", {}),
+  plan: (revision: number, batch: Batch) =>
+    request<Preview>("plan", { revision, batch }),
+  apply: (id: number, allow_breaking: boolean) =>
+    request<Project>("apply", { id, allow_breaking }),
+};

@@ -143,6 +143,36 @@ fn annotated_fields_keep_comments_and_crlf() {
     assert!(text.contains("// notes\r\n") && !text.contains("@title"));
 }
 #[test]
+fn studio_snapshot_tracks_separate_edits_and_invalid_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("forma.toml");
+    let file = dir.path().join("model.form");
+    Workspace::init(dir.path(), "shop").unwrap();
+    let mut ws = Workspace::inspect(&path).unwrap();
+    let add_entity: Batch =
+        serde_json::from_str(r#"{"version":1,"commands":[{"kind":"add_entity","name":"Order"}]}"#)
+            .unwrap();
+    let add_field: Batch = serde_json::from_str(
+        r#"{"version":1,"commands":[{"kind":"add_field","entity":"shop.Order","name":"id","field_type":{"kind":"string"}}]}"#,
+    ).unwrap();
+    for batch in [&add_entity, &add_field] {
+        let before = fs::read_to_string(&file).unwrap();
+        let plan = ws.plan(batch).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+        ws.apply(plan, ApplyOptions::default()).unwrap();
+    }
+    let reopened = Workspace::open(&path).unwrap();
+    assert_eq!(ws.sources(), reopened.sources());
+    let entries = reopened.query(forma::workspace::Query::List).unwrap();
+    assert_eq!(entries[0].fields["id"], "string");
+    fs::write(file, "entity Broken {").unwrap();
+    assert!(Workspace::open(&path).is_err());
+    let invalid = Workspace::inspect(&path).unwrap();
+    assert!(!invalid.document().valid());
+    assert!(invalid.plan(&add_entity).is_err());
+}
+
+#[test]
 fn batch_validates_before_writing_and_rejects_stale_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

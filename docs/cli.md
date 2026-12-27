@@ -2,6 +2,29 @@
 
 Use `forma` after installation or `cargo run --locked --` from the repository root. Each input is a source document or a [project manifest](language/source.md).
 
+## Studio
+
+```sh
+forma init shop
+cd shop
+forma studio
+forma studio model.form --no-open
+```
+
+`forma studio [INPUT]` opens a local browser editor. Without a path it discovers the nearest
+`forma.toml`. You can also pass a manifest, a standalone `.form` file or Markdown.
+The server listens on a random loopback port until Ctrl+C. Keep the printed URL private.
+It contains a session token that grants access to the selected project. Use `--no-open`
+to print the URL without launching a browser.
+
+Select a source file to create an entity, or an entity to add a primitive field.
+Review the diff and confirm to write. Cancelling leaves the source unchanged.
+Only the latest preview in a server session can be applied. If the files change,
+refresh the project and preview again. Invalid documents remain available for inspection.
+Fix errors outside Studio and refresh to resume editing.
+
+See [frontend development](../studio/README.md) for build and test instructions.
+
 ## Edit schemas
 
 ```sh
