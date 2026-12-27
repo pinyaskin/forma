@@ -3,7 +3,10 @@ import { computed, nextTick, ref } from "vue";
 import {
   Box,
   Braces,
-  Check,
+  Pencil,
+  Trash2,
+  Network,
+  Settings2,
   ChevronRight,
   CircleCheck,
   Columns3,
@@ -13,19 +16,18 @@ import {
   Plus,
   RefreshCw,
   TriangleAlert,
-  X,
 } from "@lucide/vue";
-import { api, type Entity, type Preview, type Project } from "./api";
+import {
+  api,
+  type Position,
+  type Entity,
+  type Preview,
+  type Project,
+} from "./api";
 import type { Command } from "./commands";
 
-const types = [
-  "string",
-  "long",
-  "decimal",
-  "bool",
-  "date",
-  "datetime",
-] as const;
+import { base, short, type Action } from "./schema";
+import SchemaEditor from "./SchemaEditor.vue";
 const model = ref<Project>();
 const file = ref("");
 const selected = ref("");
@@ -38,38 +40,59 @@ const files = computed(() => Object.keys(model.value?.sources ?? {}));
 const editable = computed(
   () => model.value?.valid && Object.hasOwn(model.value.files, file.value),
 );
-const draft = ref<"entity" | "field">();
-const name = ref("");
-const input = ref<HTMLInputElement>();
-const type = ref<(typeof types)[number]>("string");
+const draft = ref<{ action: Action; field: string }>();
+const pending = ref<Command>();
+const focus = ref<Position>();
+const planned = ref(false);
+const sourceFile = computed(() => focus.value?.file ?? file.value);
+const source = computed(
+  () =>
+    (planned.value && preview.value
+      ? preview.value.sources
+      : model.value?.sources)?.[sourceFile.value],
+);
+const lines = computed(() => {
+  const rows = source.value?.split(/\r\n|\r|\n/) ?? [];
+  // The parser can report end of input on the next logical line.
+  if (focus.value?.line === rows.length + 1) rows.push("");
+  return rows;
+});
+function jump(pos: Position, after = false) {
+  focus.value = { ...pos, file: pos.file.replaceAll("\\", "/") };
+  planned.value = after;
+  tab.value = "source";
+  nextTick(() =>
+    document.querySelector(".highlight")?.scrollIntoView({ block: "center" }),
+  );
+}
 const preview = ref<Preview>();
-const accepted = ref(false);
+
 const error = ref("");
 const busy = ref(false);
 const tab = ref<"source" | "diagnostics" | "diff">("source");
 const diagnostics = computed(
   () => preview.value?.changes.diagnostics ?? model.value?.diagnostics ?? [],
 );
-const base = (path: string) => path.split("/").pop();
-const short = (value: string) => value.split(".").pop();
-
-function cancel() {
-  draft.value = undefined;
+function edit() {
+  focus.value = undefined;
+  planned.value = false;
   preview.value = undefined;
+  pending.value = undefined;
   error.value = "";
   tab.value = "source";
+}
+function cancel() {
+  draft.value = undefined;
+  edit();
 }
 function select(path: string, entity?: Entity) {
   cancel();
   file.value = path;
   selected.value = entity?.name ?? "";
 }
-function start(kind: "entity" | "field") {
+function start(action: Action, field = "") {
   cancel();
-  draft.value = kind;
-  name.value = "";
-  type.value = "string";
-  nextTick(() => input.value?.focus());
+  draft.value = { action, field };
 }
 async function run(action: () => Promise<void>) {
   if (busy.value) return;
@@ -94,13 +117,16 @@ function load() {
       draft.value &&
       data.valid &&
       Object.hasOwn(data.files, file.value) &&
-      (draft.value === "entity" ||
+      (draft.value.action === "add_entity" ||
         data.entities.some(
-          (e) => e.location.file === file.value && e.name === selected.value,
+          (e) =>
+            e.location.file === file.value &&
+            e.name === selected.value &&
+            (!draft.value?.field || Object.hasOwn(e.fields, draft.value.field)),
         ));
     model.value = data;
     if (keepDraft) {
-      preview.value = undefined;
+      edit();
       tab.value = data.diagnostics.length ? "diagnostics" : "source";
       return;
     }
@@ -114,37 +140,36 @@ function load() {
     if (data.diagnostics.length) tab.value = "diagnostics";
   });
 }
-function plan() {
+function plan(command: Command) {
   run(async () => {
-    const command: Command =
-      draft.value === "entity"
-        ? { kind: "add_entity", name: name.value, file: file.value }
-        : {
-            kind: "add_field",
-            entity: selected.value,
-            name: name.value,
-            field_type: { kind: type.value },
-          };
-    preview.value = await api.plan(model.value!.revision, {
+    const result = await api.plan(model.value!.revision, {
       version: 1,
       commands: [command],
     });
-    accepted.value = false;
+    if (!result.changes.diff) throw Error("Изменений нет");
+    pending.value = command;
+    preview.value = result;
     tab.value = "diff";
   });
 }
-function apply() {
+function apply(accepted: boolean) {
   run(async () => {
-    const data = await api.apply(preview.value!.id, accepted.value);
+    const command = pending.value!;
+    const data = await api.apply(preview.value!.id, accepted);
     model.value = data;
-    const entity = data.entities.find(
-      (e) =>
-        e.location.file === file.value &&
-        (draft.value === "entity"
-          ? short(e.name) === name.value
-          : e.name === selected.value),
+    const path = command.kind === "add_entity" ? command.file! : file.value;
+    const name =
+      command.kind === "add_entity"
+        ? command.name
+        : command.kind === "rename_entity"
+          ? command.new_name
+          : short(selected.value);
+    select(
+      path,
+      data.entities.find(
+        (e) => e.location.file === path && short(e.name) === name,
+      ),
     );
-    select(file.value, entity);
   });
 }
 load();
@@ -161,6 +186,7 @@ load();
       model?.project
     }}</span>
     <span class="spacer" />
+    <span v-if="model?.strict" class="status">Строгий режим</span>
     <span v-if="model" class="status" :class="{ warn: diagnostics.length }"
       ><CircleCheck v-if="!diagnostics.length" /><TriangleAlert v-else />{{
         diagnostics.length
@@ -207,16 +233,25 @@ load();
             <small>{{ model.files[file] || base(file) }}</small>
             <h1>{{ current ? short(current.name) : "Схема данных" }}</h1>
           </div>
-          <button v-if="editable" @click="start('entity')">
+          <button v-if="editable" @click="start('add_entity')">
             <Plus />Создать сущность
           </button>
         </div>
         <template v-if="current">
+          <div class="actions entity-actions">
+            <button @click="start('rename_entity')">
+              <Pencil />Переименовать
+            </button>
+            <button @click="start('impact')"><Network />Зависимости</button>
+            <button class="danger" @click="start('remove_entity')">
+              <Trash2 />Удалить
+            </button>
+          </div>
           <div class="line">
             <h2>
               Поля <small>{{ Object.keys(current.fields).length }}</small>
             </h2>
-            <button class="primary" @click="start('field')">
+            <button class="primary" @click="start('add_field')">
               <Plus />Добавить поле
             </button>
           </div>
@@ -225,6 +260,7 @@ load();
               <tr>
                 <th>Имя поля</th>
                 <th>Тип данных</th>
+                <th class="tools">Действия</th>
               </tr>
             </thead>
             <tbody>
@@ -232,6 +268,39 @@ load();
                 <td>{{ key }}</td>
                 <td>
                   <code>{{ value }}</code>
+                </td>
+                <td>
+                  <div class="actions">
+                    <button
+                      :aria-label="'Изменить тип ' + key"
+                      title="Изменить тип"
+                      @click="start('set_field', key)"
+                    >
+                      <Settings2 />
+                    </button>
+                    <button
+                      :aria-label="'Переименовать ' + key"
+                      title="Переименовать"
+                      @click="start('rename_field', key)"
+                    >
+                      <Pencil />
+                    </button>
+                    <button
+                      :aria-label="'Зависимости ' + key"
+                      title="Зависимости"
+                      @click="start('impact', key)"
+                    >
+                      <Network />
+                    </button>
+                    <button
+                      class="danger"
+                      :aria-label="'Удалить ' + key"
+                      title="Удалить"
+                      @click="start('remove_field', key)"
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -279,18 +348,37 @@ load();
         </div>
         <div class="output" :key="tab + file">
           <template v-if="tab === 'source'">
+            <div v-if="focus" class="source-bar">
+              <span :title="sourceFile"
+                >{{ planned ? "После правки · " : "" }}{{ base(sourceFile) }}:{{
+                  focus.line
+                }}:{{ focus.column }}</span
+              ><button
+                @click="
+                  focus = undefined;
+                  planned = false;
+                "
+              >
+                К текущему файлу
+              </button>
+            </div>
             <pre
-              v-if="model.sources[file]"
-            ><span class="codeLine" v-for="(line,i) in model.sources[file].split(/\r?\n/)" :key="i"><i>{{i+1}}</i>{{line}}</span></pre>
+              v-if="source"
+            ><span class="codeLine" v-for="(line,i) in lines" :key="i" :class="{highlight:i+1===focus?.line}"><i>{{i+1}}</i>{{line}}</span></pre>
             <p v-else>Файл пуст</p>
           </template>
           <template v-if="tab === 'diagnostics'">
-            <p v-for="d in diagnostics">
-              <b>{{ d.code }}</b> {{ base(d.file) }} · {{ d.line }}:{{
-                d.column
-              }}
-              — {{ d.message }}
-            </p>
+            <div class="impact" v-for="d in diagnostics">
+              <button @click="jump(d, !!preview)">
+                <b>{{ d.code }}</b> {{ base(d.file) }} · {{ d.line }}:{{
+                  d.column
+                }}
+                — {{ d.message }}
+              </button>
+              <button v-for="pos in d.related" @click="jump(pos, !!preview)">
+                Связанная строка · {{ base(pos.file) }}:{{ pos.line }}
+              </button>
+            </div>
             <p v-if="!diagnostics.length">Ошибок и предупреждений нет</p>
           </template>
           <template v-if="tab === 'diff'">
@@ -303,67 +391,40 @@ load();
       </section>
     </section>
     <aside>
-      <h3>
-        {{
-          draft
-            ? draft === "entity"
-              ? "Новая сущность"
-              : "Новое поле"
-            : "Свойства"
-        }}<button v-if="draft" aria-label="Закрыть" @click="cancel">
-          <X />
-        </button>
-      </h3>
-      <form v-if="draft" @submit.prevent="preview ? apply() : plan()">
-        <label
-          >{{ draft === "entity" ? "Имя сущности" : "Имя поля" }}
-          <input
-            ref="input"
-            v-model.trim="name"
-            :placeholder="draft === 'entity' ? 'Order' : 'id'"
-            :readonly="!!preview"
-            required
-          />
-        </label>
-        <label v-if="draft === 'field'"
-          >Тип данных<select v-model="type" :disabled="!!preview">
-            <option v-for="t in types">{{ t }}</option>
-          </select></label
-        >
-        <template v-if="preview">
-          <p v-for="line in preview.changes.comparison">{{ line }}</p>
-          <label class="confirm" v-if="preview.changes.breaking"
-            ><input type="checkbox" required v-model="accepted" /> Разрешить
-            несовместимые изменения</label
+      <SchemaEditor
+        v-if="draft"
+        :key="draft.action + draft.field"
+        :action="draft.action"
+        :model="model"
+        :file="file"
+        :entity="selected"
+        :field="draft.field"
+        :preview="preview"
+        @cancel="cancel"
+        @plan="plan"
+        @apply="apply"
+        @edit="edit"
+        @jump="jump"
+      />
+      <template v-else
+        ><h3>Свойства</h3>
+        <dl>
+          <template v-if="current"
+            ><dt>Сущность</dt>
+            <dd>{{ current.name }}</dd></template
           >
-          <button
-            class="primary"
-            :disabled="preview.changes.breaking && !accepted"
+          <template v-if="model.files[file]"
+            ><dt>Пакет</dt>
+            <dd>{{ model.files[file] }}</dd></template
           >
-            <Check />Применить
-          </button>
-        </template>
-        <button v-else class="primary" :disabled="!name">
-          <GitCompare />Предпросмотр
-        </button>
-        <button type="button" @click="cancel">Отмена</button>
-      </form>
-      <dl>
-        <template v-if="current && draft !== 'entity'"
-          ><dt>Сущность</dt>
-          <dd>{{ current.name }}</dd></template
-        >
-        <template v-if="model.files[file]"
-          ><dt>Пакет</dt>
-          <dd>{{ model.files[file] }}</dd></template
-        >
-        <dt>Файл</dt>
-        <dd :title="file">{{ base(file) }}</dd>
-        <template v-if="current && draft !== 'entity'"
-          ><dt>Строка</dt>
-          <dd>{{ current.location.line }}</dd></template
-        >
-      </dl>
+          <dt>Файл</dt>
+          <dd :title="file">{{ base(file) }}</dd>
+          <template v-if="current"
+            ><dt>Строка</dt>
+            <dd>{{ current.location.line }}</dd></template
+          >
+        </dl></template
+      >
     </aside>
   </main>
 </template>

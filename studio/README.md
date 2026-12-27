@@ -29,6 +29,7 @@ To use an installed Chrome instead of downloaded Chromium, set `STUDIO_BROWSER=c
 
 The URL fragment carries the token into session storage. The client removes the fragment and sends the token in `X-Forma-Token`. POST requests must come from the server origin.
 
-- `GET /api/project` and `POST /api/check` reload the selected project and return its revision, files, sources, entity list and logical diagnostics.
-- `POST /api/plan` takes `{ revision, batch }` and returns `{ id, changes }`. Only entity and field additions are exposed. A file target must match a key in the snapshot's files map.
+- `GET /api/project` and `POST /api/check` reload the selected project and return its revision, strict mode, files, sources, entities, named types and logical diagnostics.
+- `POST /api/impact` takes `{ revision, target }` with a qualified entity or field name. It returns direct reference locations and affected declarations in the current snapshot.
+- `POST /api/plan` takes `{ revision, batch }` and returns `{ id, changes, sources }`. The proposed sources match the diagnostic positions. All schema commands use the CLI workspace. An explicit file target must match a key in the snapshot's files map.
 - `POST /api/apply` takes `{ id, allow_breaking }` and consumes the latest preview. A superseded preview or changed snapshot returns HTTP 409. Refresh before planning again.

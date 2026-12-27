@@ -17,8 +17,19 @@ The server listens on a random loopback port until Ctrl+C. Keep the printed URL 
 It contains a session token that grants access to the selected project. Use `--no-open`
 to print the URL without launching a browser.
 
-Select a source file to create an entity, or an entity to add a primitive field.
+Select a source file to create an entity. Pick a package and destination file, then
+optionally add fields before previewing. The type picker offers primitive types,
+project entities, aliases and enums. Use the list depth and optional controls to
+build types such as `list[list[Order]]?`. Named types follow CLI import rules.
+
+Use the entity toolbar or a field's action buttons to inspect dependencies, rename
+or remove a declaration, or change a field type. Direct references and dependent
+declarations open the corresponding source lines. Diagnostics in a preview link
+to the proposed source, including line shifts caused by the edit.
+
 Review the diff and confirm to write. Cancelling leaves the source unchanged.
+Breaking changes require explicit consent. Start Studio with `--strict` to block
+saving any preview with warnings, even when breaking changes are accepted.
 Only the latest preview in a server session can be applied. If the files change,
 refresh the project and preview again. Invalid documents remain available for inspection.
 Fix errors outside Studio and refresh to resume editing.

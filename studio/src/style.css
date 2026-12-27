@@ -118,8 +118,8 @@ button:disabled {
 main {
   display: grid;
   grid-template-columns: clamp(215px, 19vw, 320px) minmax(0, 1fr) clamp(
-      248px,
-      21vw,
+      286px,
+      23vw,
       340px
     );
   flex: 1;
@@ -190,7 +190,7 @@ article {
 }
 .toolbar {
   gap: 14px;
-  margin-bottom: 38px;
+  margin-bottom: 18px;
 }
 .badge {
   background: var(--tint);
@@ -431,5 +431,117 @@ h3 button {
   }
   .tabs svg {
     display: none;
+  }
+}
+fieldset,
+.initial {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.initial {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.target {
+  font:
+    13px/1.5 Consolas,
+    monospace;
+  color: var(--blue);
+  margin-bottom: 14px;
+}
+.actions,
+.source-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.actions button,
+.impact button,
+.source-bar button {
+  border: 0;
+  padding: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+.actions button:hover,
+.impact button:hover,
+.source-bar button:hover {
+  background: var(--tint);
+  color: var(--blue);
+}
+.actions .danger:hover {
+  background: #ffedeb;
+  color: #942d30;
+}
+.entity-actions {
+  margin: 0 0 22px;
+  gap: 10px;
+}
+.entity-actions button {
+  padding: 6px 0;
+}
+.entity-actions svg {
+  width: 15px;
+}
+.tools {
+  width: 165px;
+}
+.impact button {
+  color: var(--blue);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: start;
+  font-weight: 450;
+  width: 100%;
+}
+.impact h4 {
+  margin: 20px 0 8px;
+}
+.highlight {
+  background: #fff0bd;
+}
+.source-bar {
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  background: #fafbfd;
+  color: var(--muted);
+}
+.source-bar button {
+  color: var(--blue);
+}
+form {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+fieldset {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 1150px) {
+  .tools {
+    width: 94px;
+  }
+  .toolbar {
+    flex-wrap: wrap;
+  }
+  .title {
+    min-width: 105px;
+  }
+  tr td,
+  tr th {
+    padding: 9px;
+  }
+}
+@media (max-width: 680px) {
+  aside:has(form),
+  aside:has(.impact) {
+    order: 0;
   }
 }

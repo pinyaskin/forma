@@ -14,6 +14,7 @@ use std::{io, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 
 struct Session {
+    strict: bool,
     path: PathBuf,
     ws: Workspace,
     revision: u64,
@@ -47,17 +48,19 @@ impl Session {
 
     fn snapshot(&self) -> Reply {
         let valid = self.ws.document().valid();
-        let entities = if valid {
-            self.ws.query(Query::List).map_err(invalid)?
+        let types = if valid {
+            self.ws.query(Query::Types).map_err(invalid)?
         } else {
             vec![]
         };
         Ok(Json(json!({
             "revision": self.revision,
+            "strict": self.strict,
             "project": self.path.file_name().unwrap().to_string_lossy(),
             "files": self.ws.files(),
             "sources": self.ws.sources(),
-            "entities": entities,
+            "entities": types.iter().filter(|entry| entry.kind == "entity").collect::<Vec<_>>(),
+            "types": types.iter().map(|entry| &entry.name).collect::<Vec<_>>(),
             "diagnostics": self.ws.document().diagnostics,
             "valid": valid,
         })))
@@ -68,6 +71,29 @@ async fn project(State(state): State<Shared>) -> Reply {
     let mut session = state.lock().await;
     session.refresh()?;
     session.snapshot()
+}
+
+#[derive(Deserialize)]
+struct Impact {
+    revision: u64,
+    target: String,
+}
+
+async fn impact(State(state): State<Shared>, Json(input): Json<Impact>) -> Reply {
+    let mut s = state.lock().await;
+    s.refresh()?;
+    if input.revision != s.revision {
+        return Err(stale());
+    }
+    let consumers =
+        s.ws.query(Query::Impact {
+            target: input.target.clone(),
+        })
+        .map_err(invalid)?;
+    let references = s.ws.document().index.project_refs(&input.target);
+    Ok(Json(
+        json!({"references":references, "consumers":consumers}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -83,22 +109,18 @@ async fn plan(State(state): State<Shared>, Json(input): Json<Preview>) -> Reply 
         return Err(stale());
     }
     for command in &input.batch.commands {
-        match command {
-            Command::AddEntity {
-                file: Some(file), ..
-            } if s.ws.files().contains_key(file) => (),
-            Command::AddEntity { file: None, .. } | Command::AddField { .. } => (),
-            _ => {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    "Недоступная команда или файл".into(),
-                ));
-            }
+        if let Command::AddEntity {
+            file: Some(file), ..
+        } = command
+            && !s.ws.files().contains_key(file)
+        {
+            return Err((StatusCode::BAD_REQUEST, "Файл отсутствует в проекте".into()));
         }
     }
     let changes = s.ws.plan(&input.batch).map_err(invalid)?;
     s.sequence += 1;
-    let response = json!({"id": s.sequence, "changes": changes});
+    let response =
+        json!({"id": s.sequence, "changes": changes, "sources": changes.planned_sources()});
     s.preview = Some(changes);
     Ok(Json(response))
 }
@@ -119,7 +141,7 @@ async fn apply(State(state): State<Shared>, Json(input): Json<Confirm>) -> Reply
     let changes = s.preview.take().ok_or_else(stale)?;
     let opts = ApplyOptions {
         allow_breaking: input.allow_breaking,
-        strict: false,
+        strict: s.strict,
     };
     s.ws.apply(changes, opts).map_err(invalid)?;
     s.revision += 1;
@@ -160,9 +182,10 @@ async fn guard(State(access): State<Arc<Access>>, req: Request, next: Next) -> R
     resp
 }
 
-pub fn run(path: PathBuf, no_open: bool) -> io::Result<()> {
+pub fn run(path: PathBuf, no_open: bool, strict: bool) -> io::Result<()> {
     let path = std::path::absolute(path)?;
     let session = Session {
+        strict,
         ws: Workspace::inspect(&path)?,
         path,
         revision: 1,
@@ -201,6 +224,7 @@ pub fn run(path: PathBuf, no_open: bool) -> io::Result<()> {
             )
             .route("/api/project", get(project))
             .route("/api/check", post(project))
+            .route("/api/impact", post(impact))
             .route("/api/plan", post(plan))
             .route("/api/apply", post(apply))
             .with_state(Arc::new(Mutex::new(session)))

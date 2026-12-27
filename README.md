@@ -28,7 +28,7 @@ Open `target/transfer.md` in a Markdown viewer with Mermaid support. The diagram
 ## Create a schema interactively
 
 Open the local visual editor in your browser with `forma studio examples/logical/forma.toml`.
-You can browse files, add entities and fields, review the diff and apply changes.
+You can edit entities and fields, inspect dependencies, review the diff and apply changes.
 The frontend ships inside the executable. See [Studio](docs/cli.md#studio) for launch options.
 
 Run these commands after installing Forma.

@@ -1,6 +1,6 @@
 import type { Batch } from "./commands";
 
-interface Position {
+export interface Position {
   file: string;
   line: number;
   column: number;
@@ -8,6 +8,11 @@ interface Position {
 interface Diagnostic extends Position {
   code: string;
   message: string;
+  related: Position[];
+}
+export interface Impact {
+  references: [string, Position][];
+  consumers: { name: string; location: Position }[];
 }
 export interface Entity {
   name: string;
@@ -15,16 +20,19 @@ export interface Entity {
   fields: Record<string, string>;
 }
 export interface Project {
+  strict: boolean;
   revision: number;
   project: string;
   files: Record<string, string>;
   sources: Record<string, string>;
   entities: Entity[];
+  types: string[];
   diagnostics: Diagnostic[];
   valid: boolean;
 }
 export interface Preview {
   id: number;
+  sources: Record<string, string>;
   changes: {
     diff: string;
     breaking: boolean;
@@ -56,6 +64,8 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 export const api = {
   project: () => request<Project>("project"),
   check: () => request<Project>("check", {}),
+  impact: (revision: number, target: string) =>
+    request<Impact>("impact", { revision, target }),
   plan: (revision: number, batch: Batch) =>
     request<Preview>("plan", { revision, batch }),
   apply: (id: number, allow_breaking: boolean) =>

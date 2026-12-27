@@ -163,6 +163,10 @@ pub struct ChangeSet {
     diagnostics: Vec<Diagnostic>,
 }
 impl ChangeSet {
+    /// Sources matching the line numbers of the preview diagnostics.
+    pub fn planned_sources(&self) -> &Map<String, String> {
+        &self.after
+    }
     pub fn breaking(&self) -> bool {
         self.breaking
     }
