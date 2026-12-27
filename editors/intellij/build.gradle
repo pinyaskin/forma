@@ -1,0 +1,43 @@
+plugins { id 'java' }
+
+version = '0.1.0'
+def ide = providers.gradleProperty('ideHome').orElse(providers.environmentVariable('IDE_HOME'))
+if (!ide.present || !file("${ide.get()}/lib/app.jar").exists()) {
+    throw new GradleException('Set IDE_HOME or -PideHome to an IntelliJ Platform IDE installation.')
+}
+
+dependencies {
+    def platform = fileTree("${ide.get()}/lib") { include '*.jar' }
+    compileOnly platform
+    testImplementation platform
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-proc:none', '-Xlint:deprecation']
+}
+
+processResources {
+    def pluginVersion = project.version
+    inputs.property 'version', pluginVersion
+    filesMatching('META-INF/plugin.xml') { expand(version: pluginVersion) }
+}
+
+tasks.register('lexerTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'forma.LexerTest'
+    args '../../examples'
+}
+test {
+    // Run the standalone SDK smoke test without a JUnit runtime.
+    dependsOn lexerTest
+    enabled = false
+}
+
+tasks.register('buildPlugin', Zip) {
+    dependsOn check
+    into('forma/lib') { from jar }
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+}

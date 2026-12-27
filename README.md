@@ -63,6 +63,7 @@ The filter selects paid sales. The projection `:paid_sales.amount` collects thei
 | Topic | Guide |
 | --- | --- |
 | Source files, types, expressions and operations | [Language reference](docs/language/README.md) |
+| Syntax highlighting in JetBrains IDEs | [IntelliJ Platform plugin](editors/intellij/README.md) |
 | Commands, output and exit codes | [CLI](docs/cli.md) |
 | Change impact and CI | [Compatibility](docs/compatibility.md) |
 | Compiler design, source layout and tests | [Developer guide](docs/architecture.md) |

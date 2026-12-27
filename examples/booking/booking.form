@@ -1,0 +1,1842 @@
+// Балансировщик → три экземпляра booking_application → общая PostgreSQL.
+// principal из проверенного JWT. Внешняя аутентификация, 401 UNAUTHORIZED.
+// На границе API UUID, ISO 8601 со смещением, enum в верхнем регистре.
+// В БД время UTC (timestamptz), интервалы [start_at, end_at), офис работает круглосуточно.
+type Uuid = string { length <= 36 }
+// Поля Int32 представлены long, диапазон проверяет API.
+type Name = string { length <= 128 }
+type Zone = string { length <= 64 }
+type Comment = string { length <= 512 }
+
+enum BookingStatus { booked, confirmed, cancelled, completed }
+enum CancellationReason { user, admin, no_show, room_disabled }
+enum NotificationType { booking_created, booking_updated, booking_cancelled_by_admin, booking_cancelled_no_show, booking_cancelled_room_disabled }
+enum DeliveryStatus { pending, processing, delivered, failed }
+
+entity Office {
+    id: Uuid
+    name: Name
+    timezone: Zone
+    @json "createdAt"
+    created_at: datetime
+}
+// office_id → office.id, capacity > 0, active DEFAULT true, UNIQUE (office_id, name).
+// INDEX (office_id, capacity, name) WHERE active.
+entity Room {
+    id: Uuid
+    @json "officeId"
+    office_id: Uuid
+    name: Name
+    capacity: long
+    active: bool
+    @json "createdAt"
+    created_at: datetime
+    @json "updatedAt"
+    updated_at: datetime
+}
+// room_id → room.id. employee_id внешний, без FK. Длительность 15..240 минут.
+// cancelled требует cancelled_at и cancellation_reason, confirmed требует confirmed_at.
+// btree_gist, для активных два EXCLUDE USING gist по room_id и employee_id соответственно
+// (ключ WITH =, tstzrange(start_at, end_at, '[)') WITH &&) WHERE status IN ('BOOKED','CONFIRMED').
+// INDEX (employee_id,start_at,id), (room_id,start_at), (employee_id,start_at) для активных,
+// (start_at) для BOOKED и (end_at) для CONFIRMED.
+entity Booking {
+    id: Uuid
+    @json "roomId"
+    room_id: Uuid
+    @json "employeeId"
+    employee_id: long
+    @json "startAt"
+    start_at: datetime
+    @json "endAt"
+    end_at: datetime
+    status: BookingStatus
+    @json "confirmedAt"
+    confirmed_at: datetime?
+    @json "cancelledAt"
+    cancelled_at: datetime?
+    @json "cancellationReason"
+    cancellation_reason: CancellationReason?
+    @json "cancellationComment"
+    cancellation_comment: Comment?
+    @json "createdAt"
+    created_at: datetime
+    @json "updatedAt"
+    updated_at: datetime
+}
+
+entity EmployeeLock {
+    @json "employeeId"
+    employee_id: long
+}
+
+entity RequestKey {
+    @json "employeeId"
+    employee_id: long
+    operation: string
+    @json "requestId"
+    request_id: Uuid
+}
+// PK (employee_id, operation, request_id). response_body хранится как JSONB.
+entity IdempotencyRequest {
+    @json "employeeId"
+    employee_id: long
+    operation: string
+    @json "requestId"
+    request_id: Uuid
+    @json "requestHash"
+    request_hash: string
+    @json "responseBody"
+    response_body: BookingResponse?
+    @json "responseStatus"
+    response_status: long?
+    @json "createdAt"
+    created_at: datetime
+    @json "expiresAt"
+    expires_at: datetime
+}
+
+entity Snapshot {
+    @json "bookingId"
+    booking_id: Uuid
+    @json "roomName"
+    room_name: Name
+    @json "officeName"
+    office_name: Name
+    timezone: Zone
+    @json "startAt"
+    start_at: datetime
+    @json "endAt"
+    end_at: datetime
+}
+
+entity Payload {
+    current: Snapshot
+    previous: Snapshot?
+    comment: Comment?
+}
+// payload JSONB. INDEX (next_attempt_at) WHERE status = 'PENDING'. booking_id — логическая связь.
+entity NotificationOutbox {
+    id: Uuid
+    @json "bookingId"
+    booking_id: Uuid
+    @json "employeeId"
+    employee_id: long
+    @json "eventType"
+    event_type: NotificationType
+    payload: Payload
+    status: DeliveryStatus
+    attempts: long
+    @json "nextAttemptAt"
+    next_attempt_at: datetime
+    @json "leaseUntil"
+    lease_until: datetime?
+    @json "leaseToken"
+    lease_token: Uuid?
+    @json "createdAt"
+    created_at: datetime
+    @json "deliveredAt"
+    delivered_at: datetime?
+    @json "lastError"
+    last_error: string?
+}
+
+entity RoomResponse {
+    id: Uuid
+    name: Name
+    capacity: long
+    @json "officeId"
+    office_id: Uuid
+    @json "officeName"
+    office_name: Name
+    timezone: Zone
+    active: bool
+}
+
+entity BookingResponse {
+    id: Uuid
+    @json "employeeId"
+    employee_id: long
+    room: RoomResponse
+    @json "startAt"
+    start_at: datetime
+    @json "endAt"
+    end_at: datetime
+    @json "durationMinutes"
+    duration_minutes: long
+    status: BookingStatus
+    @json "confirmedAt"
+    confirmed_at: datetime?
+    @json "cancellationReason"
+    cancellation_reason: CancellationReason?
+    @json "canConfirm"
+    can_confirm: bool
+    @json "canCancel"
+    can_cancel: bool
+    @json "canUpdate"
+    can_update: bool
+}
+
+entity Actor {
+    @json "employeeId"
+    employee_id: long
+    admin: bool
+}
+
+entity Slot {
+    @json "roomId"
+    room_id: Uuid
+    @json "startAt"
+    start_at: datetime
+    @json "endAt"
+    end_at: datetime
+}
+
+entity Row {
+    booking: Booking
+    room: RoomResponse
+}
+
+entity Cursor {
+    @json "startAt"
+    start_at: datetime
+    id: Uuid
+}
+
+entity Interval {
+    @json "startAt"
+    start_at: datetime
+    @json "endAt"
+    end_at: datetime
+}
+
+entity Busy {
+    @json "startAt"
+    start_at: datetime
+    @json "endAt"
+    end_at: datetime
+    status: BookingStatus
+}
+
+entity ErrorDetails {
+    @json "roomId"
+    room_id: Uuid?
+}
+
+entity ErrorResponse {
+    code: string
+    message: string
+    details: ErrorDetails?
+}
+
+entity States {
+    booked: BookingStatus
+    confirmed: BookingStatus
+    cancelled: BookingStatus
+    completed: BookingStatus
+}
+
+entity Events {
+    created: NotificationType
+    updated: NotificationType
+    admin: NotificationType
+    absent: NotificationType
+    disabled: NotificationType
+}
+
+entity Reasons {
+    user: CancellationReason
+    admin: CancellationReason
+    absent: CancellationReason
+    disabled: CancellationReason
+}
+
+resource employee_api: rest {
+    GET "/employees/{employee_id}" as fetch_employee {
+        input { employee_id: long from path }
+        response 200 { active: bool }
+    }
+}
+
+resource notification_api: rest {
+    POST "/notifications" as send_notification {
+        input {
+            key: Uuid from header "Idempotency-Key"
+            employee_id: long from body
+            type: NotificationType from body
+            message: string from body
+        }
+        response 200 { message: string? }
+    }
+}
+
+// Операции без implement — граница с драйвером PostgreSQL, часами и кодеками.
+// Транзакция привязана к текущему запросу. Любая ошибка БД откатывает её.
+// Исключения GiST → ROOM_ALREADY_BOOKED / EMPLOYEE_ALREADY_BOOKED по ключу.
+// Недоступность БД → DATABASE_UNAVAILABLE. Остальные сбои → INTERNAL_ERROR.
+module Http {
+    operation status {
+        input { code: string }
+        output { status: long }
+    }
+}
+
+module Rules {
+    operation constants {
+        input {}
+        output {
+            states: States
+            events: Events
+            reasons: Reasons
+        }
+    }
+    operation interval {
+        input {
+            start_at: datetime
+            end_at: datetime
+            timezone: Zone
+            now: datetime
+        }
+        output { error: string? }
+    }
+    operation flags {
+        input {
+            b: Booking
+            now: datetime
+        }
+        output {
+            active: bool
+            upcoming: bool
+            current: bool
+            early: bool
+            expired: bool
+            finished: bool
+        }
+    }
+    operation overlap {
+        input {
+            b: Booking
+            start_at: datetime
+            end_at: datetime
+        }
+        output { overlaps: bool }
+    }
+    operation availability {
+        input {
+            slot: Slot
+            employee_id: long
+            excluded_id: Uuid?
+            now: datetime
+        }
+        output { error: string? }
+    }
+    operation validate {
+        input {
+            slot: Slot
+            room: RoomResponse?
+            employee_id: long
+            excluded_id: Uuid?
+            now: datetime
+        }
+        output { error: string? }
+    }
+    operation history_row {
+        input {
+            b: Booking
+            employee_id: long
+            from_at: datetime
+            to_at: datetime
+            statuses: list[BookingStatus]?
+            cursor: Cursor?
+        }
+        output { keep: bool }
+    }
+}
+
+// id — PK у office, room, booking и notification_outbox. У employee_lock PK employee_id.
+// lock_room и lock_booking читают FOR UPDATE только целевую строку.
+// clock возвращает clock_timestamp() на момент вызова, в том числе после ожидания.
+module Db {
+    operation begin_read_committed {
+        input {}
+        output {}
+    }
+    operation commit {
+        input {}
+        output {}
+    }
+    operation rollback {
+        input {}
+        output {}
+    }
+    operation uuid_less {
+        input {
+            left: Uuid
+            right: Uuid
+        }
+        output { less: bool }
+    }
+    operation clock {
+        input {}
+        output { now: datetime }
+    }
+    operation uuid {
+        input {}
+        output { id: Uuid }
+    }
+    operation office {
+        input { id: Uuid }
+        output { office: Office? }
+    }
+    operation room {
+        input { id: Uuid }
+        output { room: RoomResponse? }
+    }
+    operation booking {
+        input { id: Uuid }
+        output { row: Row? }
+    }
+    operation active_for_room_or_employee {
+        input {
+            room_id: Uuid
+            employee_id: long
+        }
+        output { bookings: list[Booking] }
+    }
+    operation insert_outbox {
+        input { items: list[NotificationOutbox] }
+        output {}
+    }
+    operation lock_room {
+        input { id: Uuid }
+        output { room: RoomResponse? }
+    }
+    operation lock_booking {
+        input { id: Uuid }
+        output { row: Row? }
+    }
+    operation set_activity {
+        input {
+            id: Uuid
+            active: bool
+            now: datetime
+        }
+        output {}
+    }
+    operation cancel_upcoming_returning {
+        input {
+            room_id: Uuid
+            now: datetime
+            reason: CancellationReason
+            comment: Comment?
+        }
+        output { changed: list[Booking] }
+    }
+    operation lookup {
+        input { key: RequestKey }
+        output { cached: IdempotencyRequest? }
+    }
+    operation reserve_or_read {
+        input {
+            key: RequestKey
+            hash: string
+            ttl_seconds: long
+        }
+        output { cached: IdempotencyRequest? }
+    }
+    operation save_success {
+        input {
+            key: RequestKey
+            status: long
+            body: BookingResponse
+        }
+        output {}
+    }
+    operation lock_rooms_by_id_asc {
+        input {
+            source: Uuid?
+            target: Uuid
+        }
+        output { room: RoomResponse? }
+    }
+    operation ensure_employee_lock {
+        input { employee_id: long }
+        output {}
+    }
+    operation lock_employee {
+        input { employee_id: long }
+        output {}
+    }
+    operation insert_booking {
+        input { b: Booking }
+        output {}
+    }
+    operation replace_booking {
+        input { b: Booking }
+        output {}
+    }
+    operation rooms_by_capacity_name_id {
+        input { office_id: Uuid }
+        output { rooms: list[Room] }
+    }
+    operation office_active_bookings {
+        input {
+            office_id: Uuid
+            start_at: datetime
+            end_at: datetime
+        }
+        output { bookings: list[Booking] }
+    }
+    operation employee_upcoming_asc {
+        input {
+            employee_id: long
+            now: datetime
+        }
+        output { rows: list[Row] }
+    }
+    operation history_desc {
+        input {
+            employee_id: long
+            from_at: datetime
+            to_at: datetime
+            statuses: list[BookingStatus]?
+            cursor: Cursor?
+            count: long
+        }
+        output { rows: list[Row] }
+    }
+    operation room_day_asc {
+        input {
+            room_id: Uuid
+            start_at: datetime
+            end_at: datetime
+        }
+        output { bookings: list[Booking] }
+    }
+    operation lock_expired {
+        input {
+            cutoff: datetime
+            count: long
+        }
+        output { rows: list[Row] }
+    }
+    operation cancel_no_show {
+        input {
+            ids: list[Uuid]
+            reason: CancellationReason
+            now: datetime
+        }
+        output {}
+    }
+    operation lock_finished {
+        input {
+            now: datetime
+            count: long
+        }
+        output {
+            ids: list[Uuid]
+            size: long
+        }
+    }
+    operation complete {
+        input {
+            ids: list[Uuid]
+            now: datetime
+        }
+        output {}
+    }
+    operation delete_expired_keys {
+        input {
+            now: datetime
+            count: long
+        }
+        output { deleted: long }
+    }
+    operation delete_terminal_bookings {
+        input {
+            now: datetime
+            years: long
+            count: long
+        }
+        output { deleted: long }
+    }
+    operation lock_due {
+        input {
+            now: datetime
+            count: long
+        }
+        output { items: list[NotificationOutbox] }
+    }
+    operation lease {
+        input {
+            id: Uuid
+            token: Uuid
+            until: datetime
+            attempts: long
+        }
+        output { item: NotificationOutbox }
+    }
+    operation mark_delivered {
+        input {
+            id: Uuid
+            token: Uuid
+            now: datetime
+        }
+        output {}
+    }
+    operation reschedule {
+        input {
+            id: Uuid
+            token: Uuid
+            next_at: datetime
+            error: string
+        }
+        output {}
+    }
+    operation mark_failed {
+        input {
+            id: Uuid
+            token: Uuid
+            error: string
+        }
+        output { changed: bool }
+    }
+    operation requeue_failed {
+        input {
+            id: Uuid
+            now: datetime
+        }
+        output {}
+    }
+}
+
+module Time {
+    operation shift {
+        input {
+            at: datetime
+            seconds: long
+        }
+        output { at: datetime }
+    }
+    operation minutes {
+        input {
+            start_at: datetime
+            end_at: datetime
+        }
+        output { value: long }
+    }
+    operation local_quarter_hour {
+        input {
+            at: datetime
+            timezone: Zone
+        }
+        output { aligned: bool }
+    }
+    operation local_day_utc {
+        input {
+            day: date
+            timezone: Zone
+        }
+        output {
+            start: datetime
+            end: datetime
+        }
+    }
+}
+
+module EmployeeClient {
+    operation validate {
+        input { employee_id: long }
+        output { error: string? }
+    }
+}
+
+module Views {
+    operation room {
+        input {
+            room: Room
+            office: Office
+        }
+        output { body: RoomResponse }
+    }
+    operation booking {
+        input {
+            b: Booking
+            room: RoomResponse
+            actor: Actor
+            now: datetime
+        }
+        output { body: BookingResponse }
+    }
+    operation snapshot {
+        input {
+            b: Booking
+            room: RoomResponse
+        }
+        output { value: Snapshot }
+    }
+}
+
+module Outbox {
+    operation prepare {
+        input {
+            b: Booking
+            room: RoomResponse
+            event: NotificationType
+            previous: Snapshot?
+            now: datetime
+        }
+        output { item: NotificationOutbox }
+    }
+    operation enqueue {
+        input {
+            b: Booking
+            room: RoomResponse
+            event: NotificationType
+            previous: Snapshot?
+            now: datetime
+        }
+        output {}
+    }
+}
+
+module RoomService {
+    operation activity {
+        input {
+            actor: Actor
+            room_id: Uuid
+            active: bool
+            reason: Comment?
+        }
+        output {
+            room_id: Uuid?
+            active: bool?
+            cancelled_bookings_count: long?
+            error: string?
+        }
+    }
+    operation available {
+        input {
+            office_id: Uuid
+            start_at: datetime
+            end_at: datetime
+            min_capacity: long?
+        }
+        output {
+            rooms: list[RoomResponse]?
+            total: long?
+            error: string?
+        }
+    }
+    operation schedule {
+        input {
+            room_id: Uuid
+            day: date
+        }
+        output {
+            date: date?
+            timezone: Zone?
+            room: RoomResponse?
+            bookings: list[Busy]?
+            free_intervals: list[Interval]?
+            busy_minutes: long?
+            free_minutes: long?
+            error: string?
+        }
+    }
+    operation gaps {
+        input {
+            rows: list[Busy]
+            pointer: datetime
+            end: datetime
+            active: bool
+        }
+        output {
+            free: list[Interval]
+            busy_minutes: long
+            free_minutes: long
+        }
+    }
+}
+
+module Codec {
+    operation canonical_sha256 {
+        input {
+            operation: string
+            booking_id: Uuid?
+            slot: Slot
+        }
+        output { hash: string }
+    }
+    operation decode_cursor {
+        input { token: string? }
+        output {
+            value: Cursor?
+            valid: bool
+        }
+    }
+    operation encode_cursor {
+        input { value: Cursor }
+        output { token: string }
+    }
+    operation parse_statuses {
+        input { statuses: string? }
+        output {
+            values: list[BookingStatus]?
+            valid: bool
+        }
+    }
+    operation format_message {
+        input {
+            event: NotificationType
+            payload: Payload
+        }
+        output { text: string }
+    }
+}
+
+module BookingService {
+    operation create {
+        input {
+            actor: Actor
+            key: Uuid
+            slot: Slot
+        }
+        output {
+            body: BookingResponse?
+            error: string?
+        }
+    }
+    operation change {
+        input {
+            actor: Actor
+            key: Uuid
+            booking_id: Uuid
+            slot: Slot
+        }
+        output {
+            body: BookingResponse?
+            error: string?
+        }
+    }
+    operation write {
+        input {
+            actor: Actor
+            key: Uuid
+            slot: Slot
+            booking_id: Uuid?
+            operation: string
+            status: long
+        }
+        output {
+            body: BookingResponse?
+            error: string?
+        }
+    }
+    operation persist {
+        input {
+            actor: Actor
+            request: RequestKey
+            hash: string
+            slot: Slot
+            booking_id: Uuid?
+            source: Uuid?
+            status: long
+        }
+        output {
+            body: BookingResponse?
+            error: string?
+        }
+    }
+    operation finish {
+        input {
+            request: RequestKey
+            status: long
+            b: Booking
+            room: RoomResponse
+            actor: Actor
+            now: datetime
+        }
+        output { body: BookingResponse }
+    }
+    operation cancel {
+        input {
+            actor: Actor
+            booking_id: Uuid
+            comment: Comment?
+        }
+        output {
+            body: BookingResponse?
+            error: string?
+        }
+    }
+    operation confirm {
+        input {
+            actor: Actor
+            booking_id: Uuid
+        }
+        output {
+            body: BookingResponse?
+            error: string?
+        }
+    }
+    operation upcoming {
+        input { actor: Actor }
+        output {
+            bookings: list[BookingResponse]
+            total: long
+            remaining_limit: long
+            nearest_booking_at: datetime?
+            total_duration_minutes: long
+        }
+    }
+    operation history {
+        input {
+            actor: Actor
+            from_at: datetime
+            to_at: datetime
+            statuses: string?
+            limit: long?
+            cursor: string?
+        }
+        output {
+            items: list[BookingResponse]?
+            has_next: bool?
+            next_cursor: string?
+            error: string?
+        }
+    }
+}
+
+// take возвращает первые count элементов и размер входа. tail пропускает первый элемент.
+module Lists {
+    operation take {
+        input {
+            rows: list[Row]
+            count: long
+        }
+        output {
+            rows: list[Row]
+            original_size: long
+        }
+    }
+    operation tail {
+        input { rows: list[Busy] }
+        output { rest: list[Busy] }
+    }
+}
+
+module Jobs {
+    operation expiration {
+        input {}
+        output { repeat: bool }
+    }
+    operation completion {
+        input {}
+        output { repeat: bool }
+    }
+    operation cleanup {
+        input {}
+        output { repeat: bool }
+    }
+    operation retention {
+        input {}
+        output { repeat: bool }
+    }
+    operation delivery {
+        input {}
+        output {}
+    }
+}
+
+module Support {
+    operation alert {
+        input {
+            id: Uuid
+            message: string
+        }
+        output {}
+    }
+    operation retry {
+        input { id: Uuid }
+        output {}
+    }
+}
+
+module NotificationClient {
+    operation delay {
+        input {
+            attempts: long
+            seconds: long
+        }
+        output { seconds: long }
+    }
+    operation deliver {
+        input { event: NotificationOutbox }
+        output {}
+    }
+}
+
+service booking_application {
+    owner booking_team
+    implements Http
+    implements Rules
+    implements Db
+    implements Time
+    implements EmployeeClient
+    implements Views
+    implements Outbox
+    implements RoomService
+    implements Codec
+    implements BookingService
+    implements Lists
+    implements Jobs
+    implements Support
+    implements NotificationClient
+}
+
+// Имена полей API в camelCase, from_at → from, to_at → to, day → date.
+// actor — employeeId и признак роли ADMIN. slot и body соответствуют всему телу.
+// Отсутствующий Idempotency-Key → 400 IDEMPOTENCY_KEY_REQUIRED, неверный UUID → 400 INVALID_REQUEST.
+// API возвращает поля результата либо error. HTTP-слой строит ErrorResponse по коду.
+implement Http.status {
+    when eq(:code, "INVALID_REQUEST") { return { status = 400 } }
+    when eq(:code, "INVALID_CURSOR") { return { status = 400 } }
+    when eq(:code, "IDEMPOTENCY_KEY_REQUIRED") { return { status = 400 } }
+    when eq(:code, "UNAUTHORIZED") { return { status = 401 } }
+    when eq(:code, "ACCESS_DENIED") { return { status = 403 } }
+    when eq(:code, "EMPLOYEE_INACTIVE") { return { status = 403 } }
+    when eq(:code, "EMPLOYEE_NOT_FOUND") { return { status = 403 } }
+    when eq(:code, "ROOM_NOT_FOUND") { return { status = 404 } }
+    when eq(:code, "OFFICE_NOT_FOUND") { return { status = 404 } }
+    when eq(:code, "BOOKING_NOT_FOUND") { return { status = 404 } }
+    when eq(:code, "ROOM_DISABLED") { return { status = 409 } }
+    when eq(:code, "ROOM_ALREADY_BOOKED") { return { status = 409 } }
+    when eq(:code, "EMPLOYEE_ALREADY_BOOKED") { return { status = 409 } }
+    when eq(:code, "BOOKING_LIMIT_EXCEEDED") { return { status = 409 } }
+    when eq(:code, "BOOKING_ALREADY_FINISHED") { return { status = 409 } }
+    when eq(:code, "BOOKING_CANCELLED") { return { status = 409 } }
+    when eq(:code, "BOOKING_NOT_UPDATABLE") { return { status = 409 } }
+    when eq(:code, "CONFIRMATION_TOO_EARLY") { return { status = 409 } }
+    when eq(:code, "CONFIRMATION_EXPIRED") { return { status = 409 } }
+    when eq(:code, "IDEMPOTENCY_KEY_REUSED") { return { status = 409 } }
+    when eq(:code, "INVALID_INTERVAL") { return { status = 422 } }
+    when eq(:code, "DURATION_TOO_SHORT") { return { status = 422 } }
+    when eq(:code, "DURATION_TOO_LONG") { return { status = 422 } }
+    when eq(:code, "START_IN_PAST") { return { status = 422 } }
+    when eq(:code, "BOOKING_TOO_FAR") { return { status = 422 } }
+    when eq(:code, "INVALID_START_STEP") { return { status = 422 } }
+    when eq(:code, "INVALID_END_STEP") { return { status = 422 } }
+    when eq(:code, "COMMENT_REQUIRED") { return { status = 422 } }
+    when eq(:code, "INVALID_EMPLOYEE_RESPONSE") { return { status = 502 } }
+    when eq(:code, "EMPLOYEE_SERVICE_UNAVAILABLE") { return { status = 503 } }
+    when eq(:code, "DATABASE_UNAVAILABLE") { return { status = 503 } }
+    when eq(:code, "INTERNAL_ERROR") { return { status = 500 } }
+    return { status = 500 }
+}
+
+implement Rules.constants {
+    let states = States { booked = booked, confirmed = confirmed, cancelled = cancelled, completed = completed }
+    let events = Events {
+        created = booking_created
+        updated = booking_updated
+        admin = booking_cancelled_by_admin
+        absent = booking_cancelled_no_show
+        disabled = booking_cancelled_room_disabled
+    }
+    let reasons = Reasons { user = user, admin = admin, absent = no_show, disabled = room_disabled }
+    return { states = :states, events = :events, reasons = :reasons }
+}
+
+implement Rules.interval {
+    when not(and(has_zone(:start_at), has_zone(:end_at))) { return { error = "INVALID_REQUEST" } }
+    when not(lt(:start_at, :end_at)) { return { error = "INVALID_INTERVAL" } }
+    let shortest = Time.shift(:start_at, 900)
+    when lt(:end_at, :shortest.at) { return { error = "DURATION_TOO_SHORT" } }
+    let longest = Time.shift(:start_at, 14400)
+    when lt(:longest.at, :end_at) { return { error = "DURATION_TOO_LONG" } }
+    when lt(:start_at, :now) { return { error = "START_IN_PAST" } }
+    let horizon = Time.shift(:now, 2592000)
+    when lt(:horizon.at, :start_at) { return { error = "BOOKING_TOO_FAR" } }
+    // IANA, минуты кратны 15, секунды и дробная часть равны нулю.
+    let start = Time.local_quarter_hour(:start_at, :timezone)
+    when not(:start.aligned) { return { error = "INVALID_START_STEP" } }
+    let end = Time.local_quarter_hour(:end_at, :timezone)
+    when not(:end.aligned) { return { error = "INVALID_END_STEP" } }
+    return {}
+}
+
+implement EmployeeClient.validate {
+    // Вне транзакции, тайм-аут 150 мс.
+    let result = attempt(fetch_employee(:employee_id))
+    when or(:result.network_error, not(lt(:result.status, 500))) { return { error = "EMPLOYEE_SERVICE_UNAVAILABLE" } }
+    when eq(:result.status, 404) { return { error = "EMPLOYEE_NOT_FOUND" } }
+    when or(not(eq(:result.status, 200)), not(present(:result.body.active))) { return { error = "INVALID_EMPLOYEE_RESPONSE" } }
+    when not(:result.body.active) { return { error = "EMPLOYEE_INACTIVE" } }
+    return {}
+}
+
+implement Rules.flags {
+    let k = Rules.constants()
+    let active = or(eq(:b.status, :k.states.booked), eq(:b.status, :k.states.confirmed))
+    let future = lt(:now, :b.start_at)
+    let finished = not(lt(:now, :b.end_at))
+    let opens = Time.shift(:b.start_at, -300)
+    let closes = Time.shift(:b.start_at, 600)
+    return {
+        active = :active
+        upcoming = and(:active, :future)
+        current = and(:active, and(not(:future), not(:finished)))
+        early = lt(:now, :opens.at)
+        expired = not(lt(:now, :closes.at))
+        finished = or(:finished, eq(:b.status, :k.states.completed))
+    }
+}
+
+implement Views.room {
+    let body = RoomResponse {
+        id = :room.id
+        name = :room.name
+        capacity = :room.capacity
+        office_id = :office.id
+        office_name = :office.name
+        timezone = :office.timezone
+        active = :room.active
+    }
+    return { body = :body }
+}
+
+implement Views.booking {
+    let k = Rules.constants()
+    let f = Rules.flags(:b, :now)
+    let owner = eq(:actor.employee_id, :b.employee_id)
+    let duration = Time.minutes(:b.start_at, :b.end_at)
+    let body = BookingResponse {
+        id = :b.id
+        employee_id = :b.employee_id
+        room = :room
+        start_at = :b.start_at
+        end_at = :b.end_at
+        duration_minutes = :duration.value
+        status = :b.status
+        confirmed_at = :b.confirmed_at
+        cancellation_reason = :b.cancellation_reason
+        can_confirm = and(and(:owner, eq(:b.status, :k.states.booked)), not(or(:f.early, :f.expired)))
+        can_cancel = and(or(:owner, :actor.admin), and(:f.active, not(:f.finished)))
+        can_update = and(:owner, :f.upcoming)
+    }
+    return { body = :body }
+}
+
+implement Rules.overlap {
+    return { overlaps = and(lt(:b.start_at, :end_at), lt(:start_at, :b.end_at)) }
+}
+
+implement Rules.availability {
+    let rows = Db.active_for_room_or_employee(:slot.room_id, :employee_id)
+    let conflicts = []
+    let future = []
+    for each b in :rows.bookings {
+        let f = Rules.flags(:b, :now)
+        let hit = Rules.overlap(:b, :slot.start_at, :slot.end_at)
+        when or(not(present(:excluded_id)), not(eq(:excluded_id, :b.id))) {
+            when and(:f.active, :hit.overlaps) {
+                add to :conflicts { room_id = :b.room_id, employee_id = :b.employee_id }
+            }
+            when and(:f.upcoming, eq(:b.employee_id, :employee_id)) {
+                add to :future { unit = 1 }
+            }
+        }
+    }
+    when contains(:conflicts.room_id, :slot.room_id) { return { error = "ROOM_ALREADY_BOOKED" } }
+    when contains(:conflicts.employee_id, :employee_id) { return { error = "EMPLOYEE_ALREADY_BOOKED" } }
+    let total = sum :future.unit
+    when and(lt(:now, :slot.start_at), not(lt(:total, 5))) { return { error = "BOOKING_LIMIT_EXCEEDED" } }
+    return {}
+}
+implement Views.snapshot {
+    let value = Snapshot {
+        booking_id = :b.id
+        room_name = :room.name
+        office_name = :room.office_name
+        timezone = :room.timezone
+        start_at = :b.start_at
+        end_at = :b.end_at
+    }
+    return { value = :value }
+}
+
+implement Outbox.prepare {
+    let key = Db.uuid()
+    let current = Views.snapshot(:b, :room)
+    let payload = Payload { current = :current.value, previous = :previous, comment = :b.cancellation_comment }
+    let item = NotificationOutbox {
+        id = :key.id
+        booking_id = :b.id
+        employee_id = :b.employee_id
+        event_type = :event
+        payload = :payload
+        status = pending
+        attempts = 0
+        next_attempt_at = :now
+        created_at = :now
+    }
+    return { item = :item }
+}
+
+implement Outbox.enqueue {
+    let prepared = Outbox.prepare(:b, :room, :event, :previous, :now)
+    let saved = Db.insert_outbox([:prepared.item])
+}
+
+implement RoomService.activity {
+    // HTTP 200 при успехе. reason обязателен при отключении.
+    // PATCH /api/v1/rooms/{roomId}/activity
+    when not(:actor.admin) { return { error = "ACCESS_DENIED" } }
+    let blank = EmptyComment { value = "" }
+    when and(not(:active), or(not(present(:reason)), eq(:reason, :blank.value))) { return { error = "COMMENT_REQUIRED" } }
+    let tx = Db.begin_read_committed()
+    let locked = Db.lock_room(:room_id)
+    when not(present(:locked.room)) {
+        let aborted = Db.rollback()
+        return { error = "ROOM_NOT_FOUND" }
+    }
+    when eq(:active, :locked.room.active) {
+        let done = Db.commit()
+        return { room_id = :room_id, active = :active, cancelled_bookings_count = 0 }
+    }
+    let clock = Db.clock()
+    let updated = Db.set_activity(:room_id, :active, :clock.now)
+    when :active {
+        let enabled = Db.commit()
+        return { room_id = :room_id, active = true, cancelled_bookings_count = 0 }
+    }
+    let k = Rules.constants()
+    // Один UPDATE booking SET status='CANCELLED', cancellation_reason='ROOM_DISABLED',
+    // cancellation_comment=:reason, cancelled_at=:now, updated_at=:now
+    // WHERE room_id=:room_id AND status IN ('BOOKED','CONFIRMED') AND start_at>:now RETURNING *.
+    let batch = Db.cancel_upcoming_returning(:room_id, :clock.now, :k.reasons.disabled, :reason)
+    let none = Absent {}
+    let events = []
+    for each b in :batch.changed {
+        let notification = Outbox.prepare(:b, :locked.room, :k.events.disabled, :none.previous, :clock.now)
+        add to :events { item = :notification.item, unit = 1 }
+    }
+    let inserted = Db.insert_outbox(:events.item)
+    let count = sum :events.unit
+    let committed = Db.commit()
+    return { room_id = :room_id, active = false, cancelled_bookings_count = :count }
+}
+
+entity EmptyComment {
+    value: Comment
+}
+
+entity Absent {
+    previous: Snapshot?
+    id: Uuid?
+    comment: Comment?
+}
+
+implement BookingService.create {
+    let none = Absent {}
+    let result = BookingService.write(:actor, :key, :slot, :none.id, "create", 201)
+    return { body = :result.body, error = :result.error }
+}
+
+implement BookingService.change {
+    // HTTP 200 при успехе, ключ и успешный ответ сохраняются на 24 часа.
+    // PUT /api/v1/bookings/{bookingId}, обязательный заголовок Idempotency-Key.
+    let result = BookingService.write(:actor, :key, :slot, :booking_id, "change", 200)
+    return { body = :result.body, error = :result.error }
+}
+
+implement BookingService.write {
+    when not(present(:key)) { return { error = "IDEMPOTENCY_KEY_REQUIRED" } }
+    let request = RequestKey { employee_id = :actor.employee_id, operation = :operation, request_id = :key }
+    let digest = Codec.canonical_sha256(:operation, :booking_id, :slot)
+    let known = Db.lookup(:request)
+    when present(:known.cached) {
+        when not(eq(:known.cached.request_hash, :digest.hash)) { return { error = "IDEMPOTENCY_KEY_REUSED" } }
+        return { body = :known.cached.response_body }
+    }
+    let employee = EmployeeClient.validate(:actor.employee_id)
+    when present(:employee.error) { return { error = :employee.error } }
+    let none = Absent {}
+    when present(:booking_id) {
+        let before = Db.booking(:booking_id)
+        when not(present(:before.row)) { return { error = "BOOKING_NOT_FOUND" } }
+        when not(eq(:before.row.booking.employee_id, :actor.employee_id)) { return { error = "ACCESS_DENIED" } }
+        let edited = BookingService.persist(:actor, :request, :digest.hash, :slot, :booking_id, :before.row.booking.room_id, :status)
+        return { body = :edited.body, error = :edited.error }
+    }
+    let created = BookingService.persist(:actor, :request, :digest.hash, :slot, :none.id, :none.id, :status)
+    return { body = :created.body, error = :created.error }
+}
+
+implement BookingService.persist {
+    let tx = Db.begin_read_committed()
+    // INSERT ON CONFLICT DO NOTHING, дождаться конкурента, перечитать ответ при конфликте.
+    let claim = Db.reserve_or_read(:request, :hash, 86400)
+    when present(:claim.cached) {
+        let release = Db.commit()
+        when not(eq(:claim.cached.request_hash, :hash)) { return { error = "IDEMPOTENCY_KEY_REUSED" } }
+        return { body = :claim.cached.response_body }
+    }
+    // FOR UPDATE OF room в порядке id. Возвращается целевая комната вместе с офисом.
+    let target = Db.lock_rooms_by_id_asc(:source, :slot.room_id)
+    when not(present(:booking_id)) {
+        when not(present(:target.room)) {
+            let abort = Db.rollback()
+            return { error = "ROOM_NOT_FOUND" }
+        }
+        when not(:target.room.active) {
+            let abort = Db.rollback()
+            return { error = "ROOM_DISABLED" }
+        }
+    }
+    // INSERT INTO employee_lock ON CONFLICT DO NOTHING, затем SELECT FOR UPDATE.
+    let ensured = Db.ensure_employee_lock(:actor.employee_id)
+    let employee = Db.lock_employee(:actor.employee_id)
+    let k = Rules.constants()
+    let none = Absent {}
+    when present(:booking_id) {
+        let locked = Db.lock_booking(:booking_id)
+        when not(present(:locked.row)) {
+            let abort = Db.rollback()
+            return { error = "BOOKING_NOT_FOUND" }
+        }
+        let old = :locked.row.booking
+        when not(eq(:source, :old.room_id)) {
+            let abort = Db.rollback()
+            let retry = BookingService.change(:actor, :request.request_id, :booking_id, :slot)
+            return { body = :retry.body, error = :retry.error }
+        }
+        let clock = Db.clock()
+        when not(eq(:old.employee_id, :actor.employee_id)) {
+            let abort = Db.rollback()
+            return { error = "ACCESS_DENIED" }
+        }
+        let flags = Rules.flags(:old, :clock.now)
+        when not(:flags.upcoming) {
+            let abort = Db.rollback()
+            return { error = "BOOKING_NOT_UPDATABLE" }
+        }
+        let check = Rules.validate(:slot, :target.room, :actor.employee_id, :booking_id, :clock.now)
+        when present(:check.error) {
+            let abort = Db.rollback()
+            return { error = :check.error }
+        }
+        when and(eq(:slot.room_id, :old.room_id), and(eq(:slot.start_at, :old.start_at), eq(:slot.end_at, :old.end_at))) {
+            let same = BookingService.finish(:request, :status, :old, :target.room, :actor, :clock.now)
+            return { body = :same.body }
+        }
+        let previous = Views.snapshot(:old, :locked.row.room)
+        // Полная замена, отсутствующий confirmed_at записывается как NULL.
+        let changed = Booking {
+            id = :old.id
+            room_id = :slot.room_id
+            employee_id = :actor.employee_id
+            start_at = :slot.start_at
+            end_at = :slot.end_at
+            status = booked
+            created_at = :old.created_at
+            updated_at = :clock.now
+        }
+        let saved = Db.replace_booking(:changed)
+        let event = Outbox.enqueue(:changed, :target.room, :k.events.updated, :previous.value, :clock.now)
+        let result = BookingService.finish(:request, :status, :changed, :target.room, :actor, :clock.now)
+        return { body = :result.body }
+    }
+    let instant = Db.clock()
+    let valid = Rules.validate(:slot, :target.room, :actor.employee_id, :none.id, :instant.now)
+    when present(:valid.error) {
+        let abort = Db.rollback()
+        return { error = :valid.error }
+    }
+    let id = Db.uuid()
+    let new = Booking {
+        id = :id.id
+        room_id = :slot.room_id
+        employee_id = :actor.employee_id
+        start_at = :slot.start_at
+        end_at = :slot.end_at
+        status = booked
+        created_at = :instant.now
+        updated_at = :instant.now
+    }
+    let inserted = Db.insert_booking(:new)
+    let notification = Outbox.enqueue(:new, :target.room, :k.events.created, :none.previous, :instant.now)
+    let response = BookingService.finish(:request, :status, :new, :target.room, :actor, :instant.now)
+    return { body = :response.body }
+}
+
+implement Rules.validate {
+    when not(present(:room)) { return { error = "ROOM_NOT_FOUND" } }
+    when not(:room.active) { return { error = "ROOM_DISABLED" } }
+    let interval = Rules.interval(:slot.start_at, :slot.end_at, :room.timezone, :now)
+    when present(:interval.error) { return { error = :interval.error } }
+    let availability = Rules.availability(:slot, :employee_id, :excluded_id, :now)
+    return { error = :availability.error }
+}
+
+implement BookingService.finish {
+    let view = Views.booking(:b, :room, :actor, :now)
+    let saved = Db.save_success(:request, :status, :view.body)
+    let done = Db.commit()
+    return { body = :view.body }
+}
+implement BookingService.cancel {
+    let tx = Db.begin_read_committed()
+    let locked = Db.lock_booking(:booking_id)
+    when not(present(:locked.row)) {
+        let abort = Db.rollback()
+        return { error = "BOOKING_NOT_FOUND" }
+    }
+    let b = :locked.row.booking
+    let room = :locked.row.room
+    let clock = Db.clock()
+    let owner = eq(:b.employee_id, :actor.employee_id)
+    let k = Rules.constants()
+    let f = Rules.flags(:b, :clock.now)
+    when not(or(:owner, :actor.admin)) {
+        let abort = Db.rollback()
+        return { error = "ACCESS_DENIED" }
+    }
+    when eq(:b.status, :k.states.cancelled) {
+        let existing = Views.booking(:b, :room, :actor, :clock.now)
+        let done = Db.commit()
+        return { body = :existing.body }
+    }
+    when :f.finished {
+        let abort = Db.rollback()
+        return { error = "BOOKING_ALREADY_FINISHED" }
+    }
+    let blank = EmptyComment { value = "" }
+    when and(not(:owner), or(not(present(:comment)), eq(:comment, :blank.value))) {
+        let abort = Db.rollback()
+        return { error = "COMMENT_REQUIRED" }
+    }
+    let reason = choose(:owner, :k.reasons.user, :k.reasons.admin)
+    let updated = Booking {
+        id = :b.id
+        employee_id = :b.employee_id
+        room_id = :b.room_id
+        start_at = :b.start_at
+        end_at = :b.end_at
+        status = cancelled
+        confirmed_at = :b.confirmed_at
+        cancelled_at = :clock.now
+        cancellation_reason = :reason
+        cancellation_comment = :comment
+        created_at = :b.created_at
+        updated_at = :clock.now
+    }
+    let saved = Db.replace_booking(:updated)
+    when not(:owner) {
+        let none = Absent {}
+        let event = Outbox.enqueue(:updated, :room, :k.events.admin, :none.previous, :clock.now)
+    }
+    let view = Views.booking(:updated, :room, :actor, :clock.now)
+    let committed = Db.commit()
+    return { body = :view.body }
+}
+
+implement BookingService.confirm {
+    let tx = Db.begin_read_committed()
+    let locked = Db.lock_booking(:booking_id)
+    when not(present(:locked.row)) {
+        let abort = Db.rollback()
+        return { error = "BOOKING_NOT_FOUND" }
+    }
+    let b = :locked.row.booking
+    let room = :locked.row.room
+    let clock = Db.clock()
+    let owner = eq(:b.employee_id, :actor.employee_id)
+    let k = Rules.constants()
+    let f = Rules.flags(:b, :clock.now)
+    when not(:owner) {
+        let abort = Db.rollback()
+        return { error = "ACCESS_DENIED" }
+    }
+    when eq(:b.status, :k.states.cancelled) {
+        let abort = Db.rollback()
+        return { error = "BOOKING_CANCELLED" }
+    }
+    when :f.finished {
+        let abort = Db.rollback()
+        return { error = "BOOKING_ALREADY_FINISHED" }
+    }
+    when eq(:b.status, :k.states.confirmed) {
+        let existing = Views.booking(:b, :room, :actor, :clock.now)
+        let done = Db.commit()
+        return { body = :existing.body }
+    }
+    when :f.early {
+        let abort = Db.rollback()
+        return { error = "CONFIRMATION_TOO_EARLY" }
+    }
+    when :f.expired {
+        let abort = Db.rollback()
+        return { error = "CONFIRMATION_EXPIRED" }
+    }
+    let updated = Booking {
+        id = :b.id
+        employee_id = :b.employee_id
+        room_id = :b.room_id
+        start_at = :b.start_at
+        end_at = :b.end_at
+        status = confirmed
+        confirmed_at = :clock.now
+        created_at = :b.created_at
+        updated_at = :clock.now
+    }
+    let saved = Db.replace_booking(:updated)
+    let view = Views.booking(:updated, :room, :actor, :clock.now)
+    let committed = Db.commit()
+    return { body = :view.body }
+}
+
+implement RoomService.available {
+    let capacity = coalesce(:min_capacity, 1)
+    when lt(:capacity, 1) { return { error = "INVALID_REQUEST" } }
+    let found = Db.office(:office_id)
+    when not(present(:found.office)) { return { error = "OFFICE_NOT_FOUND" } }
+    let clock = Db.clock()
+    let valid = Rules.interval(:start_at, :end_at, :found.office.timezone, :clock.now)
+    when present(:valid.error) { return { error = :valid.error } }
+    // Один снимок, room JOIN office по office_id, без блокировок и фильтра сотрудника.
+    let candidates = Db.rooms_by_capacity_name_id(:office_id)
+    let bookings = Db.office_active_bookings(:office_id, :start_at, :end_at)
+    let busy = []
+    for each b in :bookings.bookings {
+        let hit = Rules.overlap(:b, :start_at, :end_at)
+        when :hit.overlaps { add to :busy { id = :b.room_id } }
+    }
+    let available = []
+    for each r in :candidates.rooms {
+        when and(eq(:r.office_id, :office_id), and(and(:r.active, not(lt(:r.capacity, :capacity))), not(contains(:busy.id, :r.id)))) {
+            let view = Views.room(:r, :found.office)
+            add to :available { room = :view.body, unit = 1 }
+        }
+    }
+    let total = sum :available.unit
+    return { rooms = :available.room, total = :total }
+}
+
+implement BookingService.upcoming {
+    let clock = Db.clock()
+    // JOIN booking → room → office, ORDER BY start_at ASC, id ASC.
+    let data = Db.employee_upcoming_asc(:actor.employee_id, :clock.now)
+    let items = []
+    for each row in :data.rows {
+        let flags = Rules.flags(:row.booking, :clock.now)
+        when and(:flags.upcoming, eq(:row.booking.employee_id, :actor.employee_id)) {
+            let view = Views.booking(:row.booking, :row.room, :actor, :clock.now)
+            add to :items { body = :view.body, unit = 1, minutes = :view.body.duration_minutes, start = :row.booking.start_at }
+        }
+    }
+    let count = sum :items.unit
+    let max_count = 5
+    let remaining = :max_count - :count
+    let duration = sum :items.minutes
+    return {
+        bookings = :items.body
+        total = :count
+        remaining_limit = choose(lt(:remaining, 0), 0, :remaining)
+        nearest_booking_at = first(:items.start)
+        total_duration_minutes = :duration
+    }
+}
+
+implement BookingService.history {
+    when not(and(has_zone(:from_at), has_zone(:to_at))) { return { error = "INVALID_REQUEST" } }
+    let size = coalesce(:limit, 20)
+    when or(not(lt(:from_at, :to_at)), or(lt(:size, 1), lt(100, :size))) { return { error = "INVALID_REQUEST" } }
+    // Отсутствие токена допустимо. Иначе Base64URL(JSON {startAt, id}), проверяются DateTime и UUID.
+    let filter = Codec.parse_statuses(:statuses)
+    when not(:filter.valid) { return { error = "INVALID_REQUEST" } }
+    let decoded = Codec.decode_cursor(:cursor)
+    when not(:decoded.valid) { return { error = "INVALID_CURSOR" } }
+    let clock = Db.clock()
+    let extra = 1
+    let fetch = :size + :extra
+    // employee_id=:actor.employee_id AND start_at >= :from_at AND start_at < :to_at
+    // AND (:statuses IS NULL OR status = ANY(:statuses))
+    // AND (:cursor IS NULL OR (start_at,id) < (:decoded.value.start_at,:decoded.value.id))
+    // ORDER BY start_at DESC, id DESC LIMIT :fetch. JOIN room и office до проекции.
+    let page = Db.history_desc(:actor.employee_id, :from_at, :to_at, :filter.values, :decoded.value, :fetch)
+    // Логический предикат выполняется в БД до LIMIT, порядок UUID соответствует PostgreSQL.
+    let filtered = []
+    for each candidate in :page.rows {
+        let accepted = Rules.history_row(:candidate.booking, :actor.employee_id, :from_at, :to_at, :filter.values, :decoded.value)
+        when :accepted.keep { add to :filtered { row = :candidate } }
+    }
+    let window = Lists.take(:filtered.row, :size)
+    let items = []
+    for each row in :window.rows {
+        let view = Views.booking(:row.booking, :row.room, :actor, :clock.now)
+        add to :items { body = :view.body, unit = 1 }
+    }
+    when lt(:size, :window.original_size) {
+        let tail = last(:items.body)
+        let key = Cursor { start_at = :tail.start_at, id = :tail.id }
+        let token = Codec.encode_cursor(:key)
+        return { items = :items.body, has_next = true, next_cursor = :token.token }
+    }
+    return { items = :items.body, has_next = false }
+}
+
+implement RoomService.schedule {
+    let found = Db.room(:room_id)
+    when not(present(:found.room)) { return { error = "ROOM_NOT_FOUND" } }
+    // Две локальные полуночи переводятся в UTC независимо, длина дня может отличаться от 24 часов.
+    let day_bounds = Time.local_day_utc(:day, :found.room.timezone)
+    let rows = Db.room_day_asc(:room_id, :day_bounds.start, :day_bounds.end)
+    let k = Rules.constants()
+    let visible = []
+    for each b in :rows.bookings {
+        let hit = Rules.overlap(:b, :day_bounds.start, :day_bounds.end)
+        when and(:hit.overlaps, not(eq(:b.status, :k.states.cancelled))) {
+            let start = choose(lt(:b.start_at, :day_bounds.start), :day_bounds.start, :b.start_at)
+            let end = choose(lt(:day_bounds.end, :b.end_at), :day_bounds.end, :b.end_at)
+            let busy = Busy { start_at = :start, end_at = :end, status = :b.status }
+            add to :visible { item = :busy }
+        }
+    }
+    let gaps = RoomService.gaps(:visible.item, :day_bounds.start, :day_bounds.end, :found.room.active)
+    return {
+        date = :day
+        timezone = :found.room.timezone
+        room = :found.room
+        bookings = :visible.item
+        free_intervals = :gaps.free
+        busy_minutes = :gaps.busy_minutes
+        free_minutes = :gaps.free_minutes
+    }
+}
+
+implement RoomService.gaps {
+    when empty(:rows) {
+        when and(:active, lt(:pointer, :end)) {
+            let gap = Interval { start_at = :pointer, end_at = :end }
+            let duration = Time.minutes(:pointer, :end)
+            return { free = [:gap], busy_minutes = 0, free_minutes = :duration.value }
+        }
+        return { free = [], busy_minutes = 0, free_minutes = 0 }
+    }
+    let item = first(:rows)
+    let tail = Lists.tail(:rows)
+    let next = choose(lt(:pointer, :item.end_at), :item.end_at, :pointer)
+    let start = choose(lt(:pointer, :item.start_at), :item.start_at, :pointer)
+    let occupied = Time.minutes(:start, :next)
+    let rest = RoomService.gaps(:tail.rest, :next, :end, :active)
+    let busy = :occupied.value + :rest.busy_minutes
+    when and(:active, lt(:pointer, :item.start_at)) {
+        let gap = Interval { start_at = :pointer, end_at = :item.start_at }
+        let duration = Time.minutes(:pointer, :item.start_at)
+        let total = :duration.value + :rest.free_minutes
+        return { free = concat([:gap], :rest.free), busy_minutes = :busy, free_minutes = :total }
+    }
+    return { free = :rest.free, busy_minutes = :busy, free_minutes = :rest.free_minutes }
+}
+implement Rules.history_row {
+    when not(eq(:b.employee_id, :employee_id)) { return { keep = false } }
+    when or(lt(:b.start_at, :from_at), not(lt(:b.start_at, :to_at))) { return { keep = false } }
+    when present(:statuses) {
+        when not(contains(:statuses, :b.status)) { return { keep = false } }
+    }
+    when present(:cursor) {
+        let order = Db.uuid_less(:b.id, :cursor.id)
+        let tie = and(eq(:b.start_at, :cursor.start_at), :order.less)
+        return { keep = or(lt(:b.start_at, :cursor.start_at), :tie) }
+    }
+    return { keep = true }
+}
+
+contract BookingService.create {
+    http POST "/api/v1/bookings"
+    input {
+        actor: Actor from principal
+        key: Uuid from header "Idempotency-Key"
+        slot: Slot from body
+    }
+    response 201
+    idempotent by key
+}
+
+contract BookingService.cancel {
+    http POST "/api/v1/bookings/{booking_id}/cancel"
+    input {
+        actor: Actor from principal
+        booking_id: Uuid from path
+        comment: Comment? from body
+    }
+    response 200
+}
+
+contract BookingService.confirm {
+    http POST "/api/v1/bookings/{booking_id}/confirm"
+    input {
+        actor: Actor from principal
+        booking_id: Uuid from path
+    }
+    response 200
+}
+
+contract BookingService.upcoming {
+    http GET "/api/v1/bookings/upcoming"
+    input {
+        actor: Actor from principal
+    }
+    response 200
+}
+
+contract BookingService.history {
+    http GET "/api/v1/bookings/history"
+    input {
+        actor: Actor from principal
+        from_at: datetime from query
+        to_at: datetime from query
+        statuses: string? from query
+        limit: long? from query default 20
+        cursor: string? from query
+    }
+    response 200
+}
+
+contract RoomService.available {
+    http GET "/api/v1/rooms/available"
+    input {
+        office_id: Uuid from query
+        start_at: datetime from query
+        end_at: datetime from query
+        min_capacity: long? from query default 1
+    }
+    response 200
+}
+
+contract RoomService.schedule {
+    http GET "/api/v1/rooms/{room_id}/schedule"
+    input {
+        room_id: Uuid from path
+        day: date from query
+    }
+    response 200
+}
+
+// Планировщик на каждом экземпляре. Каждый вызов обрабатывает одну пачку.
+// true в repeat означает немедленный повтор с новой транзакцией.
+// Все выборки пачек выполняются с FOR UPDATE SKIP LOCKED.
+
+implement Jobs.expiration {
+    // Каждые 10 с. BOOKED AND start_at <= cutoff ORDER BY start_at ASC.
+    let tx = Db.begin_read_committed()
+    let clock = Db.clock()
+    let cutoff = Time.shift(:clock.now, -600)
+    let batch = Db.lock_expired(:cutoff.at, 100)
+    let k = Rules.constants()
+    let none = Absent {}
+    // status=CANCELLED, cancellation_reason=NO_SHOW, cancelled_at=updated_at=now.
+    let changed = Db.cancel_no_show(:batch.rows.booking.id, :k.reasons.absent, :clock.now)
+    let events = []
+    for each row in :batch.rows {
+        let prepared = Outbox.prepare(:row.booking, :row.room, :k.events.absent, :none.previous, :clock.now)
+        add to :events { item = :prepared.item, unit = 1 }
+    }
+    let saved = Db.insert_outbox(:events.item)
+    let done = Db.commit()
+    let count = sum :events.unit
+    return { repeat = eq(:count, 100) }
+}
+
+implement Jobs.completion {
+    // Каждые 30 с. CONFIRMED AND end_at <= now ORDER BY end_at ASC.
+    let tx = Db.begin_read_committed()
+    let clock = Db.clock()
+    let batch = Db.lock_finished(:clock.now, 500)
+    // status=COMPLETED, updated_at=now.
+    let changed = Db.complete(:batch.ids, :clock.now)
+    let done = Db.commit()
+    return { repeat = eq(:batch.size, 500) }
+}
+
+implement Jobs.cleanup {
+    // Каждый час, expires_at < now.
+    let clock = Db.clock()
+    let batch = Db.delete_expired_keys(:clock.now, 1000)
+    return { repeat = eq(:batch.deleted, 1000) }
+}
+
+implement Jobs.retention {
+    // Ежесуточно, status IN ('COMPLETED','CANCELLED') AND end_at < now - INTERVAL '3 years'.
+    // Без каскадного удаления outbox. PENDING, PROCESSING и FAILED сохраняются до разрешения.
+    let clock = Db.clock()
+    let batch = Db.delete_terminal_bookings(:clock.now, 3, 1000)
+    return { repeat = eq(:batch.deleted, 1000) }
+}
+
+implement Support.retry {
+    // Ручной повтор только из FAILED. Сброс attempts, статус PENDING, тот же id.
+    let clock = Db.clock()
+    let queued = Db.requeue_failed(:id, :clock.now)
+}
+
+implement Jobs.delivery {
+    // Каждые 2 с. (PENDING AND next_attempt_at <= now) OR
+    // (PROCESSING AND lease_until <= now), ORDER BY created_at ASC.
+    let tx = Db.begin_read_committed()
+    let clock = Db.clock()
+    let batch = Db.lock_due(:clock.now, 50)
+    let until = Time.shift(:clock.now, 60)
+    let queue = []
+    let one_more = 1
+    for each event in :batch.items {
+        let token = Db.uuid()
+        let attempts = :event.attempts + :one_more
+        // UPDATE → PROCESSING RETURNING *, новый токен на каждую запись.
+        let leased = Db.lease(:event.id, :token.id, :until.at, :attempts)
+        add to :queue { item = :leased.item }
+    }
+    let done = Db.commit()
+    // Вне транзакции, общий пул не более 10 запросов на экземпляр.
+    for each task in :queue {
+        let sent = NotificationClient.deliver(:task.item)
+    }
+}
+
+implement NotificationClient.delay {
+    when not(lt(:seconds, 3600)) { return { seconds = 3600 } }
+    when lt(:attempts, 1) { return { seconds = :seconds } }
+    let one_less = 1
+    let remaining = :attempts - :one_less
+    let doubled = :seconds + :seconds
+    let delay = NotificationClient.delay(:remaining, :doubled)
+    return { seconds = :delay.seconds }
+}
+
+implement NotificationClient.deliver {
+    // Шаблон по event_type. Даты current и previous в часовых поясах соответствующих офисов.
+    // Тайм-аут 3 с. Повтор после сбоя может создать дубль, если сервис игнорирует ключ.
+    let message = Codec.format_message(:event.event_type, :event.payload)
+    let result = attempt(send_notification(:event.id, :event.employee_id, :event.event_type, :message.text))
+    let clock = Db.clock()
+    // Каждый исход — отдельный UPDATE WHERE id=:event.id AND lease_token=:event.lease_token.
+    // Снять lease_until и lease_token. При успехе очистить last_error, delivered_at=now.
+    when and(not(:result.network_error), and(not(lt(:result.status, 200)), lt(:result.status, 300))) {
+        let delivered = Db.mark_delivered(:event.id, :event.lease_token, :clock.now)
+        return {}
+    }
+    let error = choose(:result.network_error, "Ошибка соединения или тайм-аут", coalesce(:result.body.message, "Ошибка отправки"))
+    let transient = or(:result.network_error, or(eq(:result.status, 429), not(lt(:result.status, 500))))
+    when and(:transient, lt(:event.attempts, 12)) {
+        let delay = NotificationClient.delay(:event.attempts, 5)
+        let next = Time.shift(:clock.now, :delay.seconds)
+        let pending = Db.reschedule(:event.id, :event.lease_token, :next.at, :error)
+        return {}
+    }
+    let failed = Db.mark_failed(:event.id, :event.lease_token, :error)
+    when :failed.changed {
+        let alert = Support.alert(:event.id, :error)
+    }
+}

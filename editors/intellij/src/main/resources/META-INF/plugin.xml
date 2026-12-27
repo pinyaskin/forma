@@ -1,0 +1,15 @@
+<idea-plugin>
+    <id>forma.language</id>
+    <name>Forma</name>
+    <vendor>Forma</vendor>
+    <version>${version}</version>
+    <idea-version since-build="252"/>
+    <depends>com.intellij.modules.platform</depends>
+    <description>Syntax highlighting for Forma requirements, rules and service contracts.</description>
+    <extensions defaultExtensionNs="com.intellij">
+        <fileType name="Forma" language="Forma" extensions="form"
+                  implementationClass="forma.FormaFileType" fieldName="INSTANCE"/>
+        <lang.syntaxHighlighterFactory language="Forma" implementationClass="forma.FormaHighlighterFactory"/>
+        <lang.parserDefinition language="Forma" implementationClass="forma.FormaParserDefinition"/>
+    </extensions>
+</idea-plugin>
